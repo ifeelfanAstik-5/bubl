@@ -52,8 +52,12 @@ Bubl supports two database modes:
 | `DATABASE_URL` | Pooled PostgreSQL connection string for API runtime | `postgresql://user:pass@ep-xyz-pooler.us-west-2.aws.neon.tech/neondb?sslmode=require` |
 | `DATABASE_URL_UNPOOLED` | Direct unpooled connection string for Drizzle migrations | `postgresql://user:pass@ep-xyz.us-west-2.aws.neon.tech/neondb?sslmode=require` |
 | `NEON_BRANCH` | Neon branch identifier | `production` |
-| `NEON_AUTH_BASE_URL` | Neon Auth service URL | `https://<endpoint>.neonauth.<region>.aws.neon.tech/<db>/auth` |
-| `NEON_AUTH_JWKS_URL` | Neon Auth JSON Web Key Set endpoint | `.../auth/.well-known/jwks.json` |
+| `GOOGLE_CLIENT_ID` | Google OAuth Web client ID; the API verifies Google ID tokens against it | `1234-abc.apps.googleusercontent.com` |
+| `VITE_GOOGLE_CLIENT_ID` | Same client ID, exposed to the frontend for the Google button (public) | `1234-abc.apps.googleusercontent.com` |
+| `SMTP_USER` / `SMTP_PASS` | Mail sender (e.g. a Gmail address + Google app password). Preferred, free | `bubl.app@gmail.com` / `xxxx xxxx xxxx xxxx` |
+| `SMTP_HOST` / `SMTP_PORT` | Optional SMTP overrides (default `smtp.gmail.com` / `465`) | `smtp.gmail.com` |
+| `RESEND_API_KEY` | Fallback mail transport when SMTP is unset (only reaches the account owner without a verified domain) | `re_...` |
+| `EMAIL_FROM` | Optional sender override | `Bubl <bubl.app@gmail.com>` |
 | `PORT` | API server port (default: 3001) | `3001` |
 | `NODE_ENV` | Environment mode | `development` / `production` |
 | `CLIENT_URL` | Web client origin for CORS | `http://localhost:3000` |
@@ -121,7 +125,7 @@ npm run test:e2e
 This tests:
 1. Health endpoint & runtime status.
 2. Neon Postgres connection and SSL handshake.
-3. Neon Auth JWKS keys reachability.
+3. Auth hardening (`npm run test:auth`): code throttling, lockout, single use, DB sessions, Google token rejection.
 4. OTP generation, database verification, and user creation.
 5. Mindful bubble publishing and retrieval.
 6. **Automatic teardown & cleanup of all created rows**.
@@ -146,12 +150,20 @@ Bubl uses a split deployment model for maximum speed and persistent connection s
    - `DATABASE_URL`: *(Your pooled Neon connection string)*
    - `DATABASE_URL_UNPOOLED`: *(Your unpooled Neon connection string)*
    - `NEON_BRANCH`: `production`
-   - `NEON_AUTH_BASE_URL`: *(Your Neon Auth base URL)*
-   - `NEON_AUTH_JWKS_URL`: *(Your Neon Auth JWKS URL)*
+   - `GOOGLE_CLIENT_ID`: *(Google OAuth Web client ID)*
+   - `SMTP_USER` / `SMTP_PASS`: *(Gmail address + app password for verification emails)*
+   - `CLIENT_URL`: `https://<your-vercel-domain>`
    - `PORT`: `3001`
    - `NODE_ENV`: `production`
 6. Under **Settings** > **Networking**, click **Generate Domain** (e.g., `bubl-production.up.railway.app`).
-7. Test the health endpoint: `https://<your-railway-domain>/api/health`.
+7. Apply the schema once per fresh database: `DATABASE_URL=<unpooled url> npm run db:migrate`.
+8. Test the health endpoint: `https://<your-railway-domain>/api/health`.
+
+#### Google OAuth client (Google Cloud Console → APIs & Services → Credentials)
+- Type: **Web application**.
+- Authorized JavaScript origins: `https://<your-vercel-domain>`, `http://localhost:3000`, `http://localhost`.
+- Authorized redirect URIs: none (the Google Identity Services popup flow does not redirect).
+- No client secret is used anywhere.
 
 ---
 
@@ -165,7 +177,8 @@ Bubl uses a split deployment model for maximum speed and persistent connection s
    - **Build Command**: `npm run build`
    - **Output Directory**: `dist`
 4. Under **Environment Variables**, add:
-   - `VITE_API_URL`: `https://<your-railway-domain>` (e.g., `https://bubl-production.up.railway.app` without trailing slash)
+   - `VITE_API_URL`: `https://<your-railway-domain>` (e.g., `https://bubl-production.up.railway.app` without trailing slash). **Required**: without it every API call hits the SPA rewrite and returns HTML.
+   - `VITE_GOOGLE_CLIENT_ID`: *(same Google OAuth Web client ID)*
 5. Click **Deploy**.
 6. Vercel will build the frontend, and `vercel.json` will ensure all client-side routes redirect cleanly to `index.html`.
 
