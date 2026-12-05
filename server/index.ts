@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
@@ -10,9 +11,6 @@ import { messageRoutes } from './routes/messages';
 import { devRoutes } from './routes/dev';
 import { weatherRoutes } from './routes/weather';
 import { checkDatabaseConnection } from './db';
-import dotenv from 'dotenv';
-
-dotenv.config();
 
 const app = new Hono();
 const PORT = Number(process.env.PORT) || 3001;
@@ -40,11 +38,6 @@ app.get('/api/health', async (c) => {
       status: dbOk ? 'connected' : 'offline_or_local_fallback',
       provider: process.env.DATABASE_URL?.includes('neon.tech') ? 'Neon Postgres' : 'PostgreSQL',
       branch: process.env.NEON_BRANCH || null
-    },
-    neonAuth: {
-      configured: Boolean(process.env.NEON_AUTH_BASE_URL),
-      baseUrl: process.env.NEON_AUTH_BASE_URL || null,
-      jwksUrl: process.env.NEON_AUTH_JWKS_URL || null
     },
     timestamp: new Date().toISOString()
   });
