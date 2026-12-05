@@ -10,7 +10,7 @@ export const orbitRoutes = new Hono();
 
 // GET /api/orbits (List active and quietly released pen pal orbits)
 orbitRoutes.get('/', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: true, data: [] });
   }
@@ -87,7 +87,7 @@ orbitRoutes.get('/', async (c) => {
 
 // POST /api/orbits/:friendId/release (Stealth remove without notification)
 orbitRoutes.post('/:friendId/release', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -118,7 +118,7 @@ orbitRoutes.post('/:friendId/release', async (c) => {
 
 // POST /api/orbits/:friendId/restore
 orbitRoutes.post('/:friendId/restore', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -146,7 +146,7 @@ orbitRoutes.post('/:friendId/restore', async (c) => {
 
 // POST /api/orbits/:friendId/handshake (Request or Approve mutual media)
 orbitRoutes.post('/:friendId/handshake', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }

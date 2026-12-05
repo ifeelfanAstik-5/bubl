@@ -16,7 +16,7 @@ export const messageRoutes = new Hono();
 
 // GET /api/orbits/:friendId/messages (Fetch correspondence thread with live delivery evaluation)
 messageRoutes.get('/:friendId/messages', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   const friendId = c.req.param('friendId');
   const isDbConnected = await checkDatabaseConnection();
 
@@ -82,7 +82,7 @@ const SendMessageSchema = z.object({
 
 // POST /api/orbits/:friendId/messages (Send paced bubble dispatch)
 messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema), async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized.' }, 401);
   }

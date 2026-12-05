@@ -2,6 +2,9 @@ CREATE TABLE "auth_otps" (
 	"id" text PRIMARY KEY NOT NULL,
 	"email" text NOT NULL,
 	"code" text NOT NULL,
+	"purpose" text DEFAULT 'signup' NOT NULL,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
 	"used_at" timestamp with time zone
 );
@@ -20,6 +23,9 @@ CREATE TABLE "bubbles" (
 	"prompt_question" text,
 	"bubble_type" text DEFAULT 'thought' NOT NULL,
 	"bubble_color" text DEFAULT '#8D7B68' NOT NULL,
+	"mixture_essence" text,
+	"latitude" real,
+	"longitude" real,
 	"distance_km" integer DEFAULT 4200 NOT NULL,
 	"breath_effort" text DEFAULT 'balanced' NOT NULL,
 	"is_user_bubble" boolean DEFAULT false NOT NULL,
@@ -77,6 +83,14 @@ CREATE TABLE "moderation_warnings" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "sessions" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "user_hobbies" (
 	"id" text PRIMARY KEY NOT NULL,
 	"user_id" text NOT NULL,
@@ -92,24 +106,33 @@ CREATE TABLE "user_unlocked_types" (
 CREATE TABLE "users" (
 	"id" text PRIMARY KEY NOT NULL,
 	"email" text,
-	"nickname" text DEFAULT 'Penpal' NOT NULL,
-	"age" integer DEFAULT 24 NOT NULL,
+	"password_hash" text,
+	"google_sub" text,
+	"nickname" text DEFAULT '' NOT NULL,
+	"dob" text,
+	"age" integer DEFAULT 18 NOT NULL,
 	"pronouns" text DEFAULT 'they/them' NOT NULL,
-	"location" text DEFAULT 'Earth' NOT NULL,
+	"location" text DEFAULT '' NOT NULL,
+	"latitude" real,
+	"longitude" real,
 	"bio" text DEFAULT '' NOT NULL,
-	"exchange_interest" text DEFAULT 'Literature & Philosophy Discussions' NOT NULL,
-	"avatar" jsonb DEFAULT '{"skinColor":"#F5D0C5","hairStyle":"wavy","hairColor":"#3A2E2B","eyeStyle":"calm","mouthStyle":"subtle_smile","glassesStyle":"round","clothingStyle":"sweater","clothingColor":"#7A8B7B","bgTint":"#E8EFE9"}'::jsonb NOT NULL,
+	"languages" jsonb DEFAULT '["English"]'::jsonb NOT NULL,
+	"exchange_interest" text DEFAULT '' NOT NULL,
+	"avatar" jsonb DEFAULT '{"skinColor":"#F5D0C5","hairStyle":"classic","hairColor":"#4A3E3D","eyeStyle":"calm","mouthStyle":"calm","glassesStyle":"none","clothingStyle":"sweater","clothingColor":"#6B7280","bgTint":"#F3EFEA"}'::jsonb NOT NULL,
 	"breath_level" integer DEFAULT 1 NOT NULL,
 	"breath_exp" integer DEFAULT 0 NOT NULL,
 	"daily_breath_energy" integer DEFAULT 100 NOT NULL,
+	"mixture_vial_ml" integer DEFAULT 100 NOT NULL,
+	"last_dew_refill_date" text,
 	"daily_bursts_remaining" integer DEFAULT 3 NOT NULL,
-	"daily_bursts_reset_date" text DEFAULT '2026-11-01' NOT NULL,
+	"daily_bursts_reset_date" text DEFAULT '' NOT NULL,
 	"last_bubble_published_at" bigint,
 	"moderation_warnings_count" integer DEFAULT 0 NOT NULL,
 	"suspended_until" bigint,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "users_email_unique" UNIQUE("email")
+	CONSTRAINT "users_email_unique" UNIQUE("email"),
+	CONSTRAINT "users_google_sub_unique" UNIQUE("google_sub")
 );
 --> statement-breakpoint
 ALTER TABLE "bubble_hobbies" ADD CONSTRAINT "bubble_hobbies_bubble_id_bubbles_id_fk" FOREIGN KEY ("bubble_id") REFERENCES "public"."bubbles"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -122,5 +145,6 @@ ALTER TABLE "messages" ADD CONSTRAINT "messages_connection_id_connections_id_fk"
 ALTER TABLE "messages" ADD CONSTRAINT "messages_sender_id_users_id_fk" FOREIGN KEY ("sender_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_recipient_id_users_id_fk" FOREIGN KEY ("recipient_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "moderation_warnings" ADD CONSTRAINT "moderation_warnings_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_hobbies" ADD CONSTRAINT "user_hobbies_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_unlocked_types" ADD CONSTRAINT "user_unlocked_types_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;

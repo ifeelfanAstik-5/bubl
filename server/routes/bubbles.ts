@@ -26,7 +26,7 @@ const DEFAULT_AVATAR = {
 
 // GET /api/bubbles/atmosphere (Authentic real bubbles drifting in the sky)
 bubbleRoutes.get('/atmosphere', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   const isDbConnected = await checkDatabaseConnection();
 
   if (!isDbConnected) {
@@ -119,7 +119,7 @@ bubbleRoutes.get('/atmosphere', async (c) => {
 
 // POST /api/bubbles/burst
 bubbleRoutes.post('/burst', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -202,7 +202,7 @@ const CreateBubbleSchema = z.object({
 
 // POST /api/bubbles (Publish a weekly bubble)
 bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -352,7 +352,7 @@ bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
 
 // GET /api/bubbles/mine (User's published bubbles archive)
 bubbleRoutes.get('/mine', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }

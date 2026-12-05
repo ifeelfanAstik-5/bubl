@@ -1,5 +1,5 @@
 {
-  "id": "03791b3c-2909-4798-812c-13b233318345",
+  "id": "b8e58f73-cf12-4b37-aa94-a4a5c6ae53c2",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -25,6 +25,27 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'signup'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "expires_at": {
           "name": "expires_at",
@@ -139,6 +160,24 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'#8D7B68'"
+        },
+        "mixture_essence": {
+          "name": "mixture_essence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "latitude": {
+          "name": "latitude",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "longitude": {
+          "name": "longitude",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
         },
         "distance_km": {
           "name": "distance_km",
@@ -598,6 +637,65 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.sessions": {
+      "name": "sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sessions_user_id_users_id_fk": {
+          "name": "sessions_user_id_users_id_fk",
+          "tableFrom": "sessions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.user_hobbies": {
       "name": "user_hobbies",
       "schema": "",
@@ -704,19 +802,37 @@
           "primaryKey": false,
           "notNull": false
         },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "google_sub": {
+          "name": "google_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "nickname": {
           "name": "nickname",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'Penpal'"
+          "default": "''"
+        },
+        "dob": {
+          "name": "dob",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "age": {
           "name": "age",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "default": 24
+          "default": 18
         },
         "pronouns": {
           "name": "pronouns",
@@ -730,7 +846,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'Earth'"
+          "default": "''"
+        },
+        "latitude": {
+          "name": "latitude",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "longitude": {
+          "name": "longitude",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
         },
         "bio": {
           "name": "bio",
@@ -739,19 +867,26 @@
           "notNull": true,
           "default": "''"
         },
+        "languages": {
+          "name": "languages",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[\"English\"]'::jsonb"
+        },
         "exchange_interest": {
           "name": "exchange_interest",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'Literature & Philosophy Discussions'"
+          "default": "''"
         },
         "avatar": {
           "name": "avatar",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{\"skinColor\":\"#F5D0C5\",\"hairStyle\":\"wavy\",\"hairColor\":\"#3A2E2B\",\"eyeStyle\":\"calm\",\"mouthStyle\":\"subtle_smile\",\"glassesStyle\":\"round\",\"clothingStyle\":\"sweater\",\"clothingColor\":\"#7A8B7B\",\"bgTint\":\"#E8EFE9\"}'::jsonb"
+          "default": "'{\"skinColor\":\"#F5D0C5\",\"hairStyle\":\"classic\",\"hairColor\":\"#4A3E3D\",\"eyeStyle\":\"calm\",\"mouthStyle\":\"calm\",\"glassesStyle\":\"none\",\"clothingStyle\":\"sweater\",\"clothingColor\":\"#6B7280\",\"bgTint\":\"#F3EFEA\"}'::jsonb"
         },
         "breath_level": {
           "name": "breath_level",
@@ -774,6 +909,19 @@
           "notNull": true,
           "default": 100
         },
+        "mixture_vial_ml": {
+          "name": "mixture_vial_ml",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 100
+        },
+        "last_dew_refill_date": {
+          "name": "last_dew_refill_date",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "daily_bursts_remaining": {
           "name": "daily_bursts_remaining",
           "type": "integer",
@@ -786,7 +934,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'2026-11-01'"
+          "default": "''"
         },
         "last_bubble_published_at": {
           "name": "last_bubble_published_at",
@@ -831,6 +979,13 @@
           "nullsNotDistinct": false,
           "columns": [
             "email"
+          ]
+        },
+        "users_google_sub_unique": {
+          "name": "users_google_sub_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "google_sub"
           ]
         }
       },

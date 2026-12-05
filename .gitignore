@@ -9,3 +9,4 @@ bubl_pgdata/
 .env*
 !.env.example
 .neon
+.vercel

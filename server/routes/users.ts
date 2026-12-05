@@ -11,7 +11,7 @@ export const userRoutes = new Hono();
 
 // GET /api/me
 userRoutes.get('/me', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -94,7 +94,7 @@ userRoutes.get('/me', async (c) => {
 
 // POST /api/users/breathe (Mindful breathing pause: awards +15ml Soap Mixture)
 userRoutes.post('/breathe', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -141,7 +141,7 @@ userRoutes.post('/breathe', async (c) => {
 const UpdateProfileSchema = z.object({
   nickname: z.string().min(1).max(40).optional(),
   dob: z.string().optional(),
-  age: z.number().min(18).max(120).optional(),
+  age: z.number().min(1).max(120).optional(),
   pronouns: z.string().max(30).optional(),
   location: z.string().max(60).optional(),
   bio: z.string().max(500).optional(),
@@ -153,7 +153,7 @@ const UpdateProfileSchema = z.object({
 
 // PATCH /api/me
 userRoutes.patch('/me', zValidator('json', UpdateProfileSchema), async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -212,7 +212,7 @@ userRoutes.patch('/me', zValidator('json', UpdateProfileSchema), async (c) => {
 
 // PATCH /api/me/avatar
 userRoutes.patch('/me/avatar', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -235,7 +235,7 @@ userRoutes.patch('/me/avatar', async (c) => {
 
 // POST /api/me/breath-xp
 userRoutes.post('/me/breath-xp', async (c) => {
-  const userId = getUserIdFromRequest(c);
+  const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }

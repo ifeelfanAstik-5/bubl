@@ -19,6 +19,7 @@ export const users = pgTable('users', {
   id: text('id').primaryKey(),
   email: text('email').unique(),
   passwordHash: text('password_hash'),
+  googleSub: text('google_sub').unique(),
   nickname: text('nickname').notNull().default(''),
   dob: text('dob'),
   age: integer('age').notNull().default(18),
@@ -154,8 +155,20 @@ export const authOtps = pgTable('auth_otps', {
   id: text('id').primaryKey(),
   email: text('email').notNull(),
   code: text('code').notNull(),
+  purpose: text('purpose').notNull().default('signup'),
+  attempts: integer('attempts').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true })
+});
+
+// SESSIONS (id = sha256 of the bearer token; raw token is never stored)
+export const sessions = pgTable('sessions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull()
 });
 
 // RELATIONS
