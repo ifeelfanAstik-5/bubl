@@ -112,12 +112,12 @@ class ApiClient {
     }
   }
 
-  async googleAuth(payload: { email: string; name?: string; googleId?: string; picture?: string }): Promise<{ success: boolean; data?: { token: string; user: UserProfile }; error?: string }> {
+  async googleAuth(credential: string): Promise<{ success: boolean; data?: { token: string; user: UserProfile }; error?: string }> {
     try {
       const res = await fetch(`${API_BASE}/auth/google`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ credential }),
         credentials: 'include'
       });
       const json = await res.json();
@@ -246,6 +246,29 @@ class ApiClient {
   // USER & PROFILE
   async getMe(): Promise<UserProfile | null> {
     return this.request<UserProfile>('/me');
+  }
+
+  /**
+   * Startup session check. Distinguishes a rejected session (401) from transient failures
+   * (network errors, 5xx), so a flaky connection never logs the user out.
+   */
+  async checkSession(): Promise<{ user: UserProfile | null; unauthorized: boolean }> {
+    if (!this.token) return { user: null, unauthorized: true };
+    try {
+      const res = await fetch(`${API_BASE}/me`, {
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
+        credentials: 'include'
+      });
+      if (res.status === 401) {
+        this.clearToken();
+        return { user: null, unauthorized: true };
+      }
+      if (!res.ok) return { user: null, unauthorized: false };
+      const json = await res.json();
+      return { user: json.data ?? null, unauthorized: false };
+    } catch {
+      return { user: null, unauthorized: false };
+    }
   }
 
   async updateProfile(updated: Partial<UserProfile>): Promise<boolean> {

@@ -90,21 +90,17 @@ export default function App() {
     }
 
     apiClient
-      .getMe()
-      .then((user) => {
+      .checkSession()
+      .then(({ user, unauthorized }) => {
         if (user && user.id) {
           setCurrentUser(user);
           apiClient.saveCachedUser(user);
           loadServerData(user);
-        } else {
-          setCurrentUser(null);
-          apiClient.clearToken();
-        }
-      })
-      .catch(() => {
-        if (!cached) {
+        } else if (unauthorized) {
+          // Session genuinely rejected by the server: sign out.
           setCurrentUser(null);
         }
+        // Otherwise (offline / server error) keep the cached user and retry on next load.
       })
       .finally(() => {
         setIsLoadingUser(false);

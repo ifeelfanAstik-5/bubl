@@ -107,19 +107,6 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
       return;
     }
 
-    // Age check
-    const birthDate = new Date(dob);
-    const today = new Date();
-    let computedAge = today.getFullYear() - birthDate.getFullYear();
-    const monthDiff = today.getMonth() - birthDate.getMonth();
-    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
-      computedAge--;
-    }
-    if (computedAge < 18) {
-      setError('Bubl is a mindful space reserved for individuals 18 years and older.');
-      return;
-    }
-
     if (!location.trim()) {
       setError('Please specify your home city or region for wind calculation.');
       return;
@@ -193,7 +180,7 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <label className="text-xs font-semibold text-stone-700 uppercase tracking-wider block">
-            Date of Birth <span className="text-rose-500">* (18+)</span>
+            Date of Birth <span className="text-rose-500">*</span>
           </label>
           <div className="relative">
             <Calendar className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
