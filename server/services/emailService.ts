@@ -1,10 +1,36 @@
 import { Resend } from 'resend';
-import dotenv from 'dotenv';
+import nodemailer, { type Transporter } from 'nodemailer';
 
-dotenv.config();
+/**
+ * Transport selection (zero-cost first):
+ *  - SMTP (e.g. a Gmail account + app password) when SMTP_USER and SMTP_PASS are set.
+ *  - Resend otherwise. Without a verified domain, Resend only delivers to the account owner.
+ */
+let smtpTransport: Transporter | null = null;
+let resendClient: Resend | null = null;
 
-const resendApiKey = process.env.RESEND_API_KEY || '';
-const resend = new Resend(resendApiKey);
+function getSmtpTransport(): Transporter | null {
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (!user || !pass) return null;
+  if (!smtpTransport) {
+    const port = Number(process.env.SMTP_PORT) || 465;
+    smtpTransport = nodemailer.createTransport({
+      host: process.env.SMTP_HOST || 'smtp.gmail.com',
+      port,
+      secure: port === 465,
+      auth: { user, pass }
+    });
+  }
+  return smtpTransport;
+}
+
+function getResend(): Resend | null {
+  const key = process.env.RESEND_API_KEY;
+  if (!key) return null;
+  if (!resendClient) resendClient = new Resend(key);
+  return resendClient;
+}
 
 export async function sendOtpEmail(
   to: string,
@@ -65,23 +91,48 @@ export async function sendOtpEmail(
 </html>
   `.trim();
 
-  try {
-    const result = await resend.emails.send({
-      from: 'Bubl <onboarding@resend.dev>',
-      to: [to],
-      subject,
-      html
-    });
+  const text = [
+    isLogin ? 'Welcome back to Bubl.' : 'Welcome to Bubl.',
+    '',
+    `Your verification code is: ${code}`,
+    '',
+    'It is valid for 15 minutes. Never share this code.',
+    'If you did not request it, you can safely ignore this email.'
+  ].join('\n');
 
-    if (result.error) {
-      console.error('[Resend Error]:', result.error);
-      return { success: false, error: result.error.message };
+  // Automated test runs never send real email; codes are returned to the runner instead.
+  if (process.env.NODE_ENV === 'test') {
+    return { success: true, id: 'test-mode' };
+  }
+
+  try {
+    const smtp = getSmtpTransport();
+    if (smtp) {
+      const from = process.env.EMAIL_FROM || `Bubl <${process.env.SMTP_USER}>`;
+      const info = await smtp.sendMail({ from, to, subject, html, text });
+      console.log(`[Email] Sent ${purpose} code via SMTP (ID: ${info.messageId})`);
+      return { success: true, id: info.messageId };
     }
 
-    console.log(`[Resend Email Sent] Successfully sent ${purpose} OTP to ${to} (ID: ${result.data?.id})`);
+    const resend = getResend();
+    if (!resend) {
+      return { success: false, error: 'No email transport configured (set SMTP_USER/SMTP_PASS or RESEND_API_KEY).' };
+    }
+    const result = await resend.emails.send({
+      from: process.env.EMAIL_FROM || 'Bubl <onboarding@resend.dev>',
+      to: [to],
+      subject,
+      html,
+      text
+    });
+    if (result.error) {
+      console.error('[Email] Resend error:', result.error);
+      return { success: false, error: result.error.message };
+    }
+    console.log(`[Email] Sent ${purpose} code via Resend (ID: ${result.data?.id})`);
     return { success: true, id: result.data?.id };
   } catch (err: any) {
-    console.error('[Resend Exception]:', err);
-    return { success: false, error: err.message || 'Failed to send email via Resend' };
+    console.error('[Email] Send failed:', err?.message || err);
+    return { success: false, error: err?.message || 'Failed to send email' };
   }
 }
