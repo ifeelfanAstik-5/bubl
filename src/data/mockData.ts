@@ -3,8 +3,7 @@ import {
   Friend,
   DirectMessage,
   BubblePost,
-  UserProfile,
-  BubbleTypeDefinition
+  UserProfile
 } from '../types';
 
 export const ALL_HOBBIES = [
@@ -124,68 +123,8 @@ export const THOUGHT_SPARKS = [
   }
 ];
 
-export const BUBBLE_TYPES: BubbleTypeDefinition[] = [
-  {
-    id: 'thought',
-    name: 'Thought Bubble',
-    tagline: 'Deep written reflection',
-    description: 'Long-form personal perspectives, book insights, crafts, and life philosophies.',
-    icon: 'file-text',
-    color: '#8D7B68',
-    isStarterChoice: true,
-    unlockRequirement: 'Available at start'
-  },
-  {
-    id: 'echo',
-    name: 'Echo Bubble',
-    tagline: 'A poignant question to answer',
-    description: 'Carries a single thoughtful question. Readers must answer the question to exchange thoughts.',
-    icon: 'help-circle',
-    color: '#4D7C9E',
-    isStarterChoice: true,
-    unlockRequirement: 'Available at start'
-  },
-  {
-    id: 'resonance',
-    name: 'Resonance Bubble',
-    tagline: 'Tuned to shared passions',
-    description: 'Encapsulated with a harmonic frequency. Can only be burst if you share matching hobbies.',
-    icon: 'sparkles',
-    color: '#D97757',
-    isStarterChoice: false,
-    unlockRequirement: 'Unlock by reaching Breath Level 2 or receiving one from a friend'
-  },
-  {
-    id: 'lantern',
-    name: 'Lantern Bubble',
-    tagline: 'Midnight & dusk thoughts',
-    description: 'Glows with quiet warmth for night owls, stargazers, and late-night thinkers.',
-    icon: 'lamp',
-    color: '#C4973B',
-    isStarterChoice: false,
-    unlockRequirement: 'Unlock after 7 days of steady, unhurried communications'
-  },
-  {
-    id: 'ember',
-    name: 'Slow Ember Bubble',
-    tagline: 'A gentle patience capsule',
-    description: 'A slow-burning bubble that asks for a moment of quiet meditation before unveiling its words.',
-    icon: 'flame',
-    color: '#B05D3B',
-    isStarterChoice: false,
-    unlockRequirement: 'Unlock by reaching Breath Level 3'
-  },
-  {
-    id: 'haiku',
-    name: 'Haiku & Verse Bubble',
-    tagline: 'Rhythmic poetic verses',
-    description: 'Minimalist 3-to-5 line poetry capturing a fleeting observation, weather, or season.',
-    icon: 'feather',
-    color: '#5E8B67',
-    isStarterChoice: false,
-    unlockRequirement: 'Unlock when a pen pal sends you a verse or through steady presence'
-  }
-];
+// Single source of truth lives in shared/constants.ts
+export { BUBBLE_TYPES } from '../../shared/constants';
 
 export const BUBBLE_PALETTES = [
   { id: 'rose', name: 'Morning Mist Rose', tint: '#FDF0EC', border: '#F2C8BD', badge: '#D97757' },

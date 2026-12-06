@@ -387,7 +387,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-stone-500 leading-relaxed">
-                  When starting out on Bubble, you may select at most 2 starter types. Advanced bubbles unlock naturally as you exchange thoughtful dispatches and expand your breath stamina.
+                  Choose 1 or 2 starter types. More bubble types are coming later.
                 </p>
               </div>
 
