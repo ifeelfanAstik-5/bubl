@@ -46,21 +46,40 @@ async function runE2ETests() {
   }
   console.log(`✓ OTP successfully generated & recorded in Neon: ${code}\n`);
 
-  // Test 4: Blank-Slate 6-Step Onboarding with Custom DOB, Bio, Avatar & Debut Bubble
-  console.log('4. Testing Blank-Slate Onboarding (POST /api/auth/onboard)...');
+  // Test 4: Sign up, then choose a profile (name, DOB, city, avatar, hobbies, bubble types)
+  console.log('4. Testing sign-up + profile setup (POST /api/auth/register-simple, POST /api/me/setup)...');
   const testPassword = 'QuietSoul#2026';
-  const onboardRes = await app.request('/api/auth/onboard', {
+  const registerRes = await app.request('/api/auth/register-simple', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nickname: `kaito_${Date.now().toString().slice(-6)}`, email: testEmail, password: testPassword, code })
+  });
+  const registerData = await registerRes.json();
+  if (!registerData.success || !registerData.data?.token) {
+    throw new Error(`Sign-up failed: ${JSON.stringify(registerData)}`);
+  }
+  const sessionToken = registerData.data.token;
+  if (registerData.data.user.profileCompleted !== false) {
+    throw new Error('A new account should start with profileCompleted=false');
+  }
+  const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` };
+
+  const blockedPublish = await app.request('/api/bubbles', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ title: 'Too early', content: 'x'.repeat(60), hobbies: ['Literature'] })
+  });
+  if (blockedPublish.status !== 403) throw new Error(`Publishing before setup should be 403, got ${blockedPublish.status}`);
+
+  const kaitoName = `Kaito ${Date.now().toString().slice(-5)}`;
+  const setupRes = await app.request('/api/me/setup', {
+    method: 'POST',
+    headers: authHeaders,
     body: JSON.stringify({
-      email: testEmail,
-      code,
-      password: testPassword,
-      nickname: 'Kaito',
+      nickname: kaitoName,
       dob: '1998-04-12',
-      age: 28,
       pronouns: 'he/they',
-      location: 'Edinburgh, Scotland',
+      location: 'Edinburgh, Scotland, United Kingdom',
       latitude: 55.9533,
       longitude: -3.1883,
       bio: 'Collector of antique compasses, rainy afternoon tea drinker, and analog journal keeper.',
@@ -78,50 +97,45 @@ async function runE2ETests() {
         clothingColor: '#4D7C9E',
         bgTint: '#EDF3F7'
       },
-      firstBubble: {
-        title: 'Morning Rain over the Old Stone Spires',
-        content: 'There is a quiet patience in listening to cold rain tap against vintage windowpanes before writing a letter.',
-        bubbleType: 'thought',
-        bubbleColor: '#4D7C9E'
-      }
+      unlockedBubbleTypes: ['thought', 'echo']
     })
   });
-
-  const onboardData = await onboardRes.json();
-  console.log('Onboarding response:', onboardData);
-  if (!onboardData.success || !onboardData.data?.token) {
-    throw new Error(`Onboarding failed: ${JSON.stringify(onboardData)}`);
-  }
-
-  const sessionToken = onboardData.data.token;
-  const user = onboardData.data.user;
-  const debutBubbleId = onboardData.data.debutBubbleId;
-
-  console.log(`User created: ${user.nickname} (${user.location}), DOB: ${user.dob}, Age: ${user.age}`);
-  console.log(`Mixture Vial: ${user.mixtureVialMl}ml / 100ml (-25ml for debut bubble)`);
-  console.log(`Breath Level: ${user.breathLevel}, Exp: ${user.breathExp} XP`);
-
-  // Assertions
-  if (user.nickname !== 'Kaito') throw new Error(`Expected nickname 'Kaito', got '${user.nickname}'`);
+  const setupData = await setupRes.json();
+  if (!setupData.success) throw new Error(`Profile setup failed: ${JSON.stringify(setupData)}`);
+  const user = setupData.data;
+  console.log(`User profile: ${user.nickname} (${user.location}), DOB: ${user.dob}, Age: ${user.age}`);
+  if (user.nickname !== kaitoName) throw new Error(`Expected nickname '${kaitoName}', got '${user.nickname}'`);
   if (user.dob !== '1998-04-12') throw new Error(`Expected dob '1998-04-12', got '${user.dob}'`);
-  if (user.age !== 28) throw new Error(`Expected age 28, got ${user.age}`);
-  if (user.breathLevel !== 1) throw new Error(`Expected Breath Level 1, got ${user.breathLevel}`);
-  if (user.mixtureVialMl !== 75) throw new Error(`Expected 75ml vial remaining, got ${user.mixtureVialMl}ml`);
+  if (user.age < 27) throw new Error(`Expected age computed from DOB, got ${user.age}`);
+  if (!user.profileCompleted) throw new Error('Profile should be marked complete');
   if (!user.languages.includes('Gaelic')) throw new Error(`Expected languages to contain 'Gaelic', got ${user.languages}`);
+  if (user.hobbies.length !== 4) throw new Error(`Expected 4 hobbies, got ${user.hobbies.length}`);
+  console.log('✓ Sign-up and profile setup passed!\n');
 
-  console.log('✓ Blank-slate user creation & debut bubble ritual passed!\n');
-
-  // Test 5: Verify debut bubble in personal archive
-  console.log('5. Verifying debut bubble in personal airspace archive...');
-  const mineRes = await app.request('/api/bubbles/mine', {
-    headers: { 'Authorization': `Bearer ${sessionToken}` }
+  // Test 5: First bubble after setup, visible in the personal archive
+  console.log('5. Publishing a first bubble and checking the personal archive...');
+  const publishRes = await app.request('/api/bubbles', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      title: 'Morning Rain over the Old Stone Spires',
+      content: 'There is a quiet patience in listening to cold rain tap against vintage windowpanes before writing a letter.',
+      bubbleType: 'thought',
+      bubbleColor: '#EDF3F7',
+      hobbies: ['Literature', 'Old Bookstores']
+    })
   });
-  const mineData = await mineRes.json();
-  console.log(`User archive has ${mineData.data?.length} bubble(s): "${mineData.data?.[0]?.title}"`);
-  if (mineData.data?.length === 0 || mineData.data?.[0]?.id !== debutBubbleId) {
-    throw new Error('Debut bubble was not found in personal archive!');
+  const publishData = await publishRes.json();
+  if (!publishData.success || !publishData.moderation?.approved || publishData.mixtureVialMl !== 75) {
+    throw new Error(`First bubble failed: ${JSON.stringify(publishData)}`);
   }
-  console.log('✓ Debut bubble archive verified!\n');
+  const debutBubbleId = publishData.bubbleId;
+  const mineRes = await app.request('/api/bubbles/mine', { headers: authHeaders });
+  const mineData = await mineRes.json();
+  if (mineData.data?.[0]?.id !== debutBubbleId) {
+    throw new Error('First bubble was not found in personal archive!');
+  }
+  console.log('✓ First bubble published (75ml left) and archived!\n');
 
   // Test 6: Sign In with Password (Returning User Flow)
   console.log('6. Testing Password Sign In (POST /api/auth/login)...');

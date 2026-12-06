@@ -11,6 +11,7 @@ interface StepFirstBubbleRitualProps {
   onBubbleTypeChange: (val: string) => void;
   onSubmit: () => void;
   onBack: () => void;
+  onSkip: () => void;
   isSubmitting: boolean;
   error?: string | null;
 }
@@ -30,6 +31,7 @@ export const StepFirstBubbleRitual: React.FC<StepFirstBubbleRitualProps> = ({
   onBubbleTypeChange,
   onSubmit,
   onBack,
+  onSkip,
   isSubmitting,
   error
 }) => {
@@ -56,8 +58,8 @@ export const StepFirstBubbleRitual: React.FC<StepFirstBubbleRitualProps> = ({
       return;
     }
 
-    if (!firstBubbleContent.trim() || firstBubbleContent.trim().length < 15) {
-      setLocalError('Please write at least a few thoughtful sentences (15+ characters).');
+    if (firstBubbleContent.trim().length < 40) {
+      setLocalError('Please write at least a few thoughtful sentences (40+ characters).');
       return;
     }
 
@@ -202,9 +204,16 @@ export const StepFirstBubbleRitual: React.FC<StepFirstBubbleRitualProps> = ({
             className="hover:text-stone-600 flex items-center gap-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Passions</span>
+            <span>Back</span>
           </button>
-          <span>You will enter at Breath Level 1 (0 XP) with 75ml vial remaining</span>
+          <button
+            type="button"
+            onClick={onSkip}
+            disabled={isSubmitting || isBlowing}
+            className="hover:text-stone-700 underline underline-offset-2"
+          >
+            Skip for now — I'll blow my first bubble later
+          </button>
         </div>
       </div>
     </div>

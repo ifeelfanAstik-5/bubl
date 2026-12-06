@@ -132,6 +132,7 @@ CREATE TABLE "users" (
 	"moderation_warnings_count" integer DEFAULT 0 NOT NULL,
 	"suspended_until" bigint,
 	"last_breath_pause_at" bigint,
+	"profile_completed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "users_email_unique" UNIQUE("email"),

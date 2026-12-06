@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { User, Calendar, MapPin, Sparkles, MessageSquare, Globe, ArrowRight, AlertCircle } from 'lucide-react';
+import { User, Calendar, Sparkles, MessageSquare, Globe, ArrowRight, AlertCircle } from 'lucide-react';
+import { CitySearch } from '../CitySearch';
 
 interface StepSoulIdentityProps {
   nickname: string;
@@ -9,7 +10,8 @@ interface StepSoulIdentityProps {
   pronouns: string;
   onPronounsChange: (val: string) => void;
   location: string;
-  onLocationChange: (loc: string, lat?: number, lon?: number) => void;
+  hasCoordinates: boolean;
+  onLocationChange: (loc: string, lat: number, lon: number) => void;
   bio: string;
   onBioChange: (val: string) => void;
   languages: string[];
@@ -18,21 +20,6 @@ interface StepSoulIdentityProps {
   onExchangeInterestChange: (val: string) => void;
   onNext: () => void;
 }
-
-const GLOBAL_HUBS = [
-  { city: 'Kyoto, Japan', lat: 35.0116, lon: 135.7681 },
-  { city: 'Florence, Italy', lat: 43.7696, lon: 11.2558 },
-  { city: 'Edinburgh, Scotland', lat: 55.9533, lon: -3.1883 },
-  { city: 'Buenos Aires, Argentina', lat: -34.6037, lon: -58.3816 },
-  { city: 'Vancouver, Canada', lat: 49.2827, lon: -123.1207 },
-  { city: 'Wellington, New Zealand', lat: -41.2865, lon: 174.7762 },
-  { city: 'Lisbon, Portugal', lat: 38.7223, lon: -9.1393 },
-  { city: 'Reykjavik, Iceland', lat: 64.1466, lon: -21.9426 },
-  { city: 'Cape Town, South Africa', lat: -33.9249, lon: 18.4241 },
-  { city: 'Melbourne, Australia', lat: -37.8136, lon: 144.9631 },
-  { city: 'Ubud, Bali, Indonesia', lat: -8.5069, lon: 115.2625 },
-  { city: 'Prague, Czechia', lat: 50.0755, lon: 14.4378 }
-];
 
 const POPULAR_LANGUAGES = [
   'English', 'Spanish', 'French', 'Japanese', 'Hindi', 'German',
@@ -47,6 +34,7 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
   pronouns,
   onPronounsChange,
   location,
+  hasCoordinates,
   onLocationChange,
   bio,
   onBioChange,
@@ -84,15 +72,6 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
     }
   };
 
-  const handleLocationSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const hub = GLOBAL_HUBS.find((h) => h.city === e.target.value);
-    if (hub) {
-      onLocationChange(hub.city, hub.lat, hub.lon);
-    } else {
-      onLocationChange(e.target.value);
-    }
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -107,8 +86,8 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
       return;
     }
 
-    if (!location.trim()) {
-      setError('Please specify your home city or region for wind calculation.');
+    if (!location.trim() || !hasCoordinates) {
+      setError('Please search for your home city and pick it from the list, so letters travel the real distance.');
       return;
     }
 
@@ -151,6 +130,7 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
               value={nickname}
               onChange={(e) => onNicknameChange(e.target.value)}
               placeholder="e.g. Sylvan, Rowan, Maya"
+              maxLength={30}
               className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition-all placeholder:text-stone-400"
               required
             />
@@ -188,7 +168,7 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
               type="date"
               value={dob}
               onChange={handleDobInput}
-              max={new Date(Date.now() - 18 * 365.25 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]}
+              max={new Date().toISOString().split('T')[0]}
               className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition-all"
               required
             />
@@ -199,22 +179,7 @@ export const StepSoulIdentity: React.FC<StepSoulIdentityProps> = ({
           <label className="text-xs font-semibold text-stone-700 uppercase tracking-wider block">
             Home City / Winds Origin <span className="text-rose-500">*</span>
           </label>
-          <div className="relative">
-            <MapPin className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <select
-              value={location}
-              onChange={handleLocationSelect}
-              className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition-all"
-              required
-            >
-              <option value="">Select your region...</option>
-              {GLOBAL_HUBS.map((h) => (
-                <option key={h.city} value={h.city}>
-                  {h.city}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CitySearch value={location} hasCoordinates={hasCoordinates} onSelect={onLocationChange} />
         </div>
       </div>
 

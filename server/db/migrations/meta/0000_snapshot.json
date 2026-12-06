@@ -1,5 +1,5 @@
 {
-  "id": "4326e1d4-7e3c-4e36-81a3-ac34fe40b6f1",
+  "id": "133b354d-bec9-458a-bbfa-603101557f3a",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1032,6 +1032,12 @@
         "last_breath_pause_at": {
           "name": "last_breath_pause_at",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "profile_completed_at": {
+          "name": "profile_completed_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

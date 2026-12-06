@@ -17,7 +17,7 @@ function expect(condition: unknown, message: string) {
 
 const createdUserIds: string[] = [];
 
-async function makeUser(name: string) {
+async function makeUser(name: string, profileComplete = true) {
   const id = `user_test_${crypto.randomBytes(6).toString('hex')}`;
   const today = new Date().toISOString().split('T')[0];
   await db.insert(users).values({
@@ -27,7 +27,8 @@ async function makeUser(name: string) {
     latitude: 55.95,
     longitude: -3.19,
     dailyBurstsResetDate: today,
-    lastDewRefillDate: today
+    lastDewRefillDate: today,
+    profileCompletedAt: profileComplete ? new Date() : null
   });
   await db.insert(userUnlockedTypes).values([
     { id: `ut_${id}_thought`, userId: id, bubbleType: 'thought' },
@@ -173,6 +174,38 @@ async function run() {
   expect((await call(carol, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'hello' })).status === 403, 'a suspended user cannot send letters');
   const flaggedInAtmosphere = (await (await call(bob, 'GET', '/api/bubbles/atmosphere')).json()).data.some((b: any) => b.authorId === carol.id && b.title === flagged.title);
   expect(!flaggedInAtmosphere, 'taken-down bubbles never drift in the atmosphere');
+
+  // --- Profile setup ---------------------------------------------------------------------
+  const newbie = await makeUser('newbie', false);
+  const newbieMe = (await (await call(newbie, 'GET', '/api/me')).json()).data;
+  expect(newbieMe.profileCompleted === false, 'a new account starts without a completed profile');
+  expect((await call(newbie, 'POST', '/api/bubbles/burst', { bubbleId: aliceBubble })).status === 403, 'bursting is blocked until setup is finished');
+  const setupBody = {
+    nickname: `Newbie ${newbie.id.slice(-5)}`,
+    dob: '2000-02-29',
+    pronouns: 'she/her',
+    location: 'Pune, Maharashtra, India',
+    latitude: 18.52,
+    longitude: 73.86,
+    bio: 'Tea, slow mornings and old maps.',
+    languages: ['English', 'Marathi'],
+    exchangeInterest: 'Cartography',
+    hobbies: ['Literature', 'Tea Ceremonies', 'Stargazing'],
+    avatar: { skinColor: '#F5D0C5', hairStyle: 'bob', hairColor: '#3A2E2B', eyeStyle: 'calm', mouthStyle: 'calm', glassesStyle: 'none', clothingStyle: 'sweater', clothingColor: '#7A8B7B', bgTint: '#E8EFE9' },
+    unlockedBubbleTypes: ['echo']
+  };
+  expect((await call(newbie, 'POST', '/api/me/setup', { ...setupBody, bio: 'Looking for love and someone to flirt with.' })).status === 400, 'profile text with dating talk is refused');
+  const takenName = (await db.select({ nickname: users.nickname }).from(users).where(eq(users.id, alice.id)))[0].nickname;
+  expect((await call(newbie, 'POST', '/api/me/setup', { ...setupBody, nickname: takenName.toUpperCase() })).status === 409, 'a name already taken (any case) is refused');
+  expect((await call(newbie, 'POST', '/api/me/setup', { ...setupBody, hobbies: ['Literature'] })).status === 400, 'setup needs at least 3 hobbies');
+  const setupRes = await (await call(newbie, 'POST', '/api/me/setup', setupBody)).json();
+  expect(
+    setupRes.success && setupRes.data.profileCompleted && setupRes.data.unlockedBubbleTypes.join() === 'echo' && setupRes.data.age >= 26,
+    'setup saves the chosen profile, starter type and age from DOB'
+  );
+  expect((await call(newbie, 'PATCH', '/api/me', { location: 'Somewhere', latitude: 1 })).status === 400, 'a city edit needs both coordinates');
+  const moved = await (await call(newbie, 'PATCH', '/api/me', { location: 'Lisbon, Portugal', latitude: 38.72, longitude: -9.14, nickname: `Moved ${newbie.id.slice(-5)}` })).json();
+  expect(moved.success && moved.data.location === 'Lisbon, Portugal' && Math.abs(moved.data.latitude - 38.72) < 0.01, 'editing the city also updates its coordinates');
 
   // --- CORS --------------------------------------------------------------------------------
   const evil = await app.request('/api/me', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'GET' } });

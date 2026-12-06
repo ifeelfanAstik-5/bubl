@@ -10,6 +10,11 @@ export const todayStr = () => new Date().toISOString().split('T')[0];
 export const isSuspended = (u: Pick<UserRow, 'suspendedUntil'>) =>
   Boolean(u.suspendedUntil && u.suspendedUntil > Date.now());
 
+/** True until the person has finished choosing their profile after signing up. */
+export const needsProfileSetup = (u: Pick<UserRow, 'profileCompletedAt'>) => !u.profileCompletedAt;
+
+export const PROFILE_SETUP_REQUIRED = 'Finish setting up your profile first.';
+
 /**
  * Applies the once-a-day refresh (burst quota reset + morning dew) if the user's last
  * refresh was on an earlier day. Persists the change and returns the up-to-date row.

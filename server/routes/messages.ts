@@ -27,7 +27,7 @@ import {
   removedAtFor,
   type ConnectionRow
 } from '../services/connectionService';
-import { isSuspended, loadUser } from '../services/userState';
+import { isSuspended, loadUser, needsProfileSetup, PROFILE_SETUP_REQUIRED } from '../services/userState';
 import { BubbleTypeSchema } from '../services/validation';
 
 export const messageRoutes = new Hono();
@@ -142,6 +142,9 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
         { success: false, error: 'Account suspended: you cannot send dispatches during your suspension.' },
         403
       );
+    }
+    if (needsProfileSetup(sender)) {
+      return c.json({ success: false, error: PROFILE_SETUP_REQUIRED }, 403);
     }
     const [recipient] = await db.select().from(users).where(eq(users.id, friendId));
     if (!recipient) {
