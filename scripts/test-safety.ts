@@ -4,7 +4,7 @@
  *   npm run test:safety   (sets NODE_ENV=test)
  */
 import crypto from 'crypto';
-import app from '../server/index';
+import app from '../server/app';
 import { db, client } from '../server/db';
 import { users, bubbles, burstLogs, messages, userUnlockedTypes, moderationWarnings } from '../server/db/schema';
 import { createSession } from '../server/services/sessionService';

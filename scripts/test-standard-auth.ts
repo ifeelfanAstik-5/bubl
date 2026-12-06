@@ -2,7 +2,7 @@
  * Auth regression suite. Run against a disposable database:
  *   npm run test:auth   (sets NODE_ENV=test so no real email is sent and codes are returned)
  */
-import app from '../server/index';
+import app from '../server/app';
 import { db, client } from '../server/db';
 import { authOtps, users } from '../server/db/schema';
 import { eq } from 'drizzle-orm';

@@ -2,6 +2,7 @@ import { and, eq, or, isNull, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { connections } from '../db/schema';
 import type { Friend } from '../../shared/types';
+import type { DbExecutor } from './userState';
 
 export type ConnectionRow = typeof connections.$inferSelect;
 
@@ -10,9 +11,9 @@ export function orderPair(x: string, y: string): { userAId: string; userBId: str
   return x < y ? { userAId: x, userBId: y } : { userAId: y, userBId: x };
 }
 
-export async function findConnection(me: string, other: string): Promise<ConnectionRow | null> {
+export async function findConnection(me: string, other: string, ex: DbExecutor = db): Promise<ConnectionRow | null> {
   const { userAId, userBId } = orderPair(me, other);
-  const rows = await db
+  const rows = await ex
     .select()
     .from(connections)
     .where(and(eq(connections.userAId, userAId), eq(connections.userBId, userBId)));
