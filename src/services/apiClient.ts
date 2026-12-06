@@ -308,11 +308,22 @@ class ApiClient {
     return list || [];
   }
 
-  async burstBubble(bubbleId: string): Promise<any> {
-    return this.request('/bubbles/burst', {
-      method: 'POST',
-      body: JSON.stringify({ bubbleId })
+  async burstBubble(bubbleId: string): Promise<{
+    success: boolean;
+    data?: { alreadyBurst: boolean; dailyBurstsRemaining: number; breathExp: number; breathLevel: number };
+    error?: string;
+  }> {
+    const { body } = await this.call('/bubbles/burst', { method: 'POST', body: JSON.stringify({ bubbleId }) });
+    return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
+  }
+
+  /** POSTs an action and returns the server's verdict, with its message on refusal. */
+  private async action(endpoint: string, payload?: unknown, method = 'POST'): Promise<{ success: boolean; error?: string }> {
+    const { body } = await this.call(endpoint, {
+      method,
+      body: payload === undefined ? undefined : JSON.stringify(payload)
     });
+    return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
   }
 
   async publishBubble(payload: {
@@ -342,50 +353,38 @@ class ApiClient {
     return list || [];
   }
 
-  async deleteBubble(bubbleId: string): Promise<boolean> {
-    const res = await this.request(`/bubbles/${bubbleId}`, {
-      method: 'DELETE'
-    });
-    return res !== null;
+  async deleteBubble(bubbleId: string): Promise<{ success: boolean; error?: string }> {
+    return this.action(`/bubbles/${bubbleId}`, undefined, 'DELETE');
   }
 
   // ORBITS / CONNECTIONS
-  async getOrbits(): Promise<Friend[]> {
-    const list = await this.request<Friend[]>('/orbits');
-    return list || [];
+  /** Pen pals, or null when the server could not be reached (keep what is on screen). */
+  async getOrbits(): Promise<Friend[] | null> {
+    return this.request<Friend[]>('/orbits');
   }
 
-  async releaseOrbit(friendId: string): Promise<boolean> {
-    const res = await this.request(`/orbits/${friendId}/release`, {
-      method: 'POST'
-    });
-    return res !== null;
+  async releaseOrbit(friendId: string): Promise<{ success: boolean; error?: string }> {
+    return this.action(`/orbits/${friendId}/release`);
   }
 
-  async restoreOrbit(friendId: string): Promise<boolean> {
-    const res = await this.request(`/orbits/${friendId}/restore`, {
-      method: 'POST'
-    });
-    return res !== null;
+  async restoreOrbit(friendId: string): Promise<{ success: boolean; error?: string }> {
+    return this.action(`/orbits/${friendId}/restore`);
   }
 
-  async handshakeMedia(friendId: string, action: 'request' | 'approve'): Promise<boolean> {
-    const res = await this.request(`/orbits/${friendId}/handshake`, {
-      method: 'POST',
-      body: JSON.stringify({ action })
-    });
-    return res !== null;
+  async handshakeMedia(friendId: string, action: 'request' | 'approve'): Promise<{ success: boolean; error?: string }> {
+    return this.action(`/orbits/${friendId}/handshake`, { action });
   }
 
   // DISPATCHES / MESSAGES
-  async getMessages(friendId: string): Promise<DirectMessage[]> {
-    const list = await this.request<DirectMessage[]>(`/orbits/${friendId}/messages`);
-    return list || [];
+  /** A thread, or null when the server could not be reached (keep what is on screen). */
+  async getMessages(friendId: string): Promise<DirectMessage[] | null> {
+    return this.request<DirectMessage[]>(`/orbits/${friendId}/messages`);
   }
 
   async sendMessage(
     friendId: string,
     payload: {
+      title?: string;
       body: string;
       bubbleType?: string;
       breathEffort?: 'gentle' | 'balanced' | 'deep';

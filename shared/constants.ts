@@ -17,6 +17,17 @@ export const BREATH_PAUSE_XP = 10;
 export const BREATH_PAUSE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const LETTER_REPLY_ML = 10;
 export const LETTER_REPLY_XP = { gentle: 15, balanced: 10, deep: 20 } as const;
+
+/**
+ * Breath effort choices as the server applies them: deep air carries a letter fastest
+ * (0.8x drift time), gentle slowest (1.2x), see calculateWindPacedTransitMs. The XP is
+ * earned only when the letter is a reply to one that has arrived.
+ */
+export const BREATH_EFFORTS = [
+  { id: 'deep', label: 'Deep Exhale', pace: 'Fastest drift' },
+  { id: 'balanced', label: 'Balanced Puff', pace: 'Steady drift' },
+  { id: 'gentle', label: 'Gentle Breeze', pace: 'Slowest drift' }
+] as const;
 export const BURST_XP = 10;
 export const PUBLISH_XP = 25;
 

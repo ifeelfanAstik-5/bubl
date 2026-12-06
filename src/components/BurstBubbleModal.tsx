@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { BREATH_EFFORTS } from '../../shared/constants';
 import { BubblePost, UserProfile, DeclineReason } from '../types';
 import { Avatar2D } from './Avatar2D';
 import { playBreezeBlowingSound } from '../services/soundEffects';
@@ -25,7 +26,7 @@ interface BurstBubbleModalProps {
     bubble: BubblePost,
     messageText: string,
     breathEffort: 'gentle' | 'balanced' | 'deep'
-  ) => void;
+  ) => Promise<boolean>;
   onDeclineBubble: (bubbleId: string, reason: DeclineReason, customNote?: string) => void;
   canAddFriend: boolean;
   activeFriendsCount: number;
@@ -47,13 +48,18 @@ export const BurstBubbleModal: React.FC<BurstBubbleModalProps> = ({
   const [isDeclining, setIsDeclining] = useState(false);
   const [declineReason, setDeclineReason] = useState<DeclineReason>('no_shared_interests');
   const [customDeclineNote, setCustomDeclineNote] = useState('');
+  const [isSending, setIsSending] = useState(false);
 
   if (!isOpen || !bubble) return null;
 
-  const handleSend = () => {
-    if (!responseText.trim() || responseText.trim().length < 15) return;
+  const handleSend = async () => {
+    if (isSending || !responseText.trim() || responseText.trim().length < 15) return;
+    setIsSending(true);
     playBreezeBlowingSound();
-    onSendResponse(bubble, responseText.trim(), breathEffort);
+    const sent = await onSendResponse(bubble, responseText.trim(), breathEffort);
+    setIsSending(false);
+    // On refusal the words stay here, so nothing written is lost
+    if (!sent) return;
     setIsReplying(false);
     setResponseText('');
     onClose();
@@ -278,7 +284,7 @@ export const BurstBubbleModal: React.FC<BurstBubbleModalProps> = ({
                 <div className="flex items-center gap-1 text-xs text-stone-500 font-mono">
                   <Clock className="w-3.5 h-3.5 text-stone-400" />
                   <span>
-                    Est. drift: {breathEffort === 'deep' ? '~18 mins' : breathEffort === 'gentle' ? '~15 mins' : '~10 mins'}
+                    Drift time follows the distance and today's wind
                   </span>
                 </div>
               </div>
@@ -291,27 +297,11 @@ export const BurstBubbleModal: React.FC<BurstBubbleModalProps> = ({
                     <span>Breath Intensity:</span>
                   </label>
                   <span className="text-[10px] text-teal-800 font-mono">
-                    Steadier breath earns +15 Breath XP
+                    A first letter earns no XP; replies do
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-xs">
-                  {[
-                    {
-                      id: 'deep',
-                      label: 'Deep Exhale',
-                      desc: '~18m · +15 XP'
-                    },
-                    {
-                      id: 'gentle',
-                      label: 'Balanced Puff',
-                      desc: '~15m · +10 XP'
-                    },
-                    {
-                      id: 'balanced',
-                      label: 'Swift Breeze',
-                      desc: '~10m · +5 XP'
-                    }
-                  ].map((effort) => (
+                  {BREATH_EFFORTS.map((e) => ({ id: e.id, label: e.label, desc: e.pace })).map((effort) => (
                     <button
                       key={effort.id}
                       type="button"
@@ -354,11 +344,11 @@ export const BurstBubbleModal: React.FC<BurstBubbleModalProps> = ({
                   </button>
                   <button
                     onClick={handleSend}
-                    disabled={responseText.trim().length < 15}
+                    disabled={isSending || responseText.trim().length < 15}
                     className="px-4 py-2 text-xs font-medium text-white bg-gradient-to-r from-stone-900 to-stone-800 hover:from-teal-900 hover:to-stone-900 rounded-xl flex items-center gap-1.5 shadow-xs disabled:opacity-40"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Blow Bubble</span>
+                    <span>{isSending ? 'Blowing...' : 'Blow Bubble'}</span>
                   </button>
                 </div>
               </div>

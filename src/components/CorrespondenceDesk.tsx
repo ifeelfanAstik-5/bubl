@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { BREATH_EFFORTS, LETTER_REPLY_XP } from '../../shared/constants';
 import { Friend, DirectMessage, MediaAttachment, UserProfile } from '../types';
 import { Avatar2D } from './Avatar2D';
 import { playBreezeBlowingSound } from '../services/soundEffects';
@@ -469,11 +470,7 @@ export const CorrespondenceDesk: React.FC<CorrespondenceDeskProps> = ({
             <span>Breath Effort:</span>
           </span>
           <div className="flex items-center gap-1.5 font-mono text-[10px]">
-            {[
-              { id: 'deep', label: 'Deep Calm (~18m)', xp: '+15 XP' },
-              { id: 'gentle', label: 'Steady (~15m)', xp: '+10 XP' },
-              { id: 'balanced', label: 'Swift Breeze (~10m)', xp: '+5 XP' }
-            ].map((b) => (
+            {BREATH_EFFORTS.map((b) => (
               <button
                 key={b.id}
                 type="button"
@@ -484,7 +481,7 @@ export const CorrespondenceDesk: React.FC<CorrespondenceDeskProps> = ({
                     : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
                 }`}
               >
-                {b.label}
+                <span title={`${b.pace}. A reply to an arrived letter earns +${LETTER_REPLY_XP[b.id]} XP.`}>{b.label}</span>
               </button>
             ))}
           </div>
@@ -506,7 +503,7 @@ export const CorrespondenceDesk: React.FC<CorrespondenceDeskProps> = ({
             className="px-5 py-3.5 bg-gradient-to-r from-stone-900 to-stone-800 text-white rounded-2xl font-medium text-xs hover:from-teal-900 hover:to-stone-900 transition-all shadow-md flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>Blow (~15m)</span>
+            <span>Blow</span>
           </button>
         </div>
       </form>
