@@ -1,68 +1,8 @@
-import { SENSITIVE_ANTI_DATING_KEYWORDS } from '../data/mockData';
+import { FLAGGED_KEYWORDS } from '../../shared/moderation';
 
 export const TITLE_MAX_WORDS = 10;
 
-export const CRINGE_DATING_PATTERNS = [
-  'dating',
-  'date me',
-  'hookup',
-  'hook up',
-  'single guy',
-  'single girl',
-  'single female',
-  'single male',
-  'seeking boyfriend',
-  'seeking girlfriend',
-  'looking for love',
-  'looking for romance',
-  'looking for soulmate',
-  'looking for a partner',
-  'cuddle',
-  'kiss',
-  'sexy',
-  'hot girl',
-  'hot guy',
-  'babe',
-  'bae',
-  'sugar daddy',
-  'sugar mommy',
-  'marry me',
-  'horny',
-  'attractive',
-  'lonely man',
-  'lonely woman',
-  'need a companion',
-  'desperate',
-  'flirt',
-  'flirting',
-  'swipe right',
-  'swipe left',
-  'hit me up',
-  'dm me',
-  'boyfriend material',
-  'girlfriend material',
-  'intimacy',
-  'soulmate'
-];
-
-export const OFFENSIVE_PATTERNS = [
-  'hate',
-  'ugly',
-  'stupid',
-  'idiot',
-  'kill',
-  'trash',
-  'disgusting',
-  'freak',
-  'scam',
-  'bitch',
-  'asshole',
-  'retard'
-];
-
-export const ALL_FLAGGED_KEYWORDS = Array.from(
-  new Set([...SENSITIVE_ANTI_DATING_KEYWORDS, ...CRINGE_DATING_PATTERNS, ...OFFENSIVE_PATTERNS])
-);
+export const ALL_FLAGGED_KEYWORDS = FLAGGED_KEYWORDS;
 
 export interface TitleAnalysisResult {
   isValid: boolean;
@@ -80,14 +20,6 @@ export interface ContentAnalysisResult {
   containsLinks: boolean;
   containsMedia: boolean;
   rephraseGuidance?: string;
-}
-
-export interface AsyncModerationResult {
-  bubbleId: string;
-  approved: boolean;
-  flaggedWords: string[];
-  reason?: string;
-  processedAt: number;
 }
 
 /**
@@ -238,58 +170,5 @@ export function analyzeContent(
     containsLinks,
     containsMedia,
     rephraseGuidance
-  };
-}
-
-/**
- * Asynchronous content moderation service.
- * Simulates deep asynchronous processing of bubble content in the background
- * after the title is approved and released to the public airspace.
- * If sensitive/cringe content is detected, it reports back to take down the bubble
- * and issue an official warning.
- */
-export async function processBubbleContentAsync(
-  bubbleId: string,
-  title: string,
-  content: string,
-  promptQuestion?: string
-): Promise<AsyncModerationResult> {
-  // Simulate asynchronous background service pipeline (3.5 seconds)
-  await new Promise((resolve) => setTimeout(resolve, 3500));
-
-  const combined = `${content} ${promptQuestion || ''}`.toLowerCase();
-  const flagged = findFlaggedKeywords(combined);
-
-  // Check for external link violations
-  const linkRegex = /(https?:\/\/|www\.|\.com\b|\.org\b|\.net\b|\.io\b|\.app\b|\.me\b|\.co\b)/i;
-  const hasLinks = linkRegex.test(combined);
-
-  if (flagged.length > 0) {
-    return {
-      bubbleId,
-      approved: false,
-      flaggedWords: flagged,
-      reason: `Asynchronous content review flagged dating/cringe or offensive terms: "${flagged.join(
-        ', '
-      )}". Bubble strictly disallows dating solicitations, intimacy requests, and inappropriate language in public airspace.`,
-      processedAt: Date.now()
-    };
-  }
-
-  if (hasLinks) {
-    return {
-      bubbleId,
-      approved: false,
-      flaggedWords: ['unauthorized_link'],
-      reason: 'Asynchronous review detected external URLs or links in public content. Public bubbles are link-free to protect community members.',
-      processedAt: Date.now()
-    };
-  }
-
-  return {
-    bubbleId,
-    approved: true,
-    flaggedWords: [],
-    processedAt: Date.now()
   };
 }

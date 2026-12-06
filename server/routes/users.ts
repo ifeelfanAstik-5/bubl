@@ -1,11 +1,24 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
-import { db, checkDatabaseConnection } from '../db';
+import { db } from '../db';
 import { users, userHobbies, userUnlockedTypes } from '../db/schema';
 import { eq } from 'drizzle-orm';
-import { getUserIdFromRequest } from './auth';
-import { UserProfile, BubbleType } from '../../shared/types';
+import { getUserIdFromRequest, buildUserProfile } from './auth';
+import {
+  BREATH_PAUSE_COOLDOWN_MS,
+  BREATH_PAUSE_ML,
+  BREATH_PAUSE_XP,
+  VIAL_MAX_ML,
+  breathLevelFor
+} from '../../shared/constants';
+import { loadUser } from '../services/userState';
+import {
+  AvatarSchema,
+  HobbySchema,
+  LanguagesSchema,
+  STARTER_BUBBLE_TYPES
+} from '../services/validation';
 
 export const userRoutes = new Hono();
 
@@ -15,105 +28,48 @@ userRoutes.get('/me', async (c) => {
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
-  const isDbConnected = await checkDatabaseConnection();
-
-  if (!isDbConnected) {
-    return c.json({ success: false, error: 'Database offline' }, 503);
-  }
 
   try {
-    const userRecords = await db.select().from(users).where(eq(users.id, userId));
-    if (userRecords.length === 0) {
+    const u = await loadUser(userId);
+    if (!u) {
       return c.json({ success: false, error: 'User not found' }, 404);
     }
-
-    const u = userRecords[0];
-    const hobbiesRecords = await db.select().from(userHobbies).where(eq(userHobbies.userId, userId));
-    const typesRecords = await db.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
-
-    const todayStr = new Date().toISOString().split('T')[0];
-    let dailyBurstsRemaining = u.dailyBurstsRemaining;
-    let currentVial = u.mixtureVialMl ?? 100;
-    let didUpdate = false;
-
-    if (u.dailyBurstsResetDate !== todayStr) {
-      dailyBurstsRemaining = 3;
-      currentVial = Math.min(100, currentVial + 30);
-      didUpdate = true;
-    }
-
-    if (didUpdate) {
-      await db
-        .update(users)
-        .set({
-          dailyBurstsRemaining: 3,
-          dailyBurstsResetDate: todayStr,
-          mixtureVialMl: currentVial,
-          lastDewRefillDate: todayStr,
-          updatedAt: new Date()
-        })
-        .where(eq(users.id, userId));
-    }
-
-    const profile: UserProfile = {
-      id: u.id,
-      email: u.email || undefined,
-      nickname: u.nickname,
-      dob: u.dob || undefined,
-      age: u.age,
-      pronouns: u.pronouns,
-      location: u.location,
-      latitude: u.latitude || undefined,
-      longitude: u.longitude || undefined,
-      bio: u.bio,
-      languages: (u.languages as string[]) || ['English'],
-      exchangeInterest: u.exchangeInterest,
-      avatar: u.avatar,
-      hobbies: hobbiesRecords.map((h) => h.hobby),
-      unlockedBubbleTypes: (typesRecords.map((t) => t.bubbleType) as BubbleType[]) || ['thought', 'echo'],
-      lastBubblePublishedAt: u.lastBubblePublishedAt,
-      dailyBurstsRemaining,
-      dailyBurstsResetDate: todayStr,
-      burstBubbleIdsToday: [],
-      breathLevel: u.breathLevel,
-      breathExp: u.breathExp,
-      dailyBreathEnergy: u.dailyBreathEnergy,
-      mixtureVialMl: currentVial,
-      lastDewRefillDate: todayStr,
-      moderationWarningsCount: u.moderationWarningsCount,
-      suspendedUntil: u.suspendedUntil,
-      moderationWarningsHistory: []
-    };
-
-    return c.json({ success: true, data: profile });
+    return c.json({ success: true, data: await buildUserProfile(u) });
   } catch (error) {
     console.error(error);
     return c.json({ success: false, error: 'Failed to fetch user profile' }, 500);
   }
 });
 
-// POST /api/users/breathe (Mindful breathing pause: awards +15ml Soap Mixture)
+// POST /api/users/breathe (Mindful breathing pause: +15ml Soap Mixture, at most once every 6 hours)
 userRoutes.post('/breathe', async (c) => {
   const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
 
-  const isDbConnected = await checkDatabaseConnection();
-  if (!isDbConnected) {
-    return c.json({ success: true, mixtureVialMl: 100 });
-  }
-
   try {
-    const userRecords = await db.select().from(users).where(eq(users.id, userId));
-    if (userRecords.length === 0) {
+    const u = await loadUser(userId);
+    if (!u) {
       return c.json({ success: false, error: 'User not found' }, 404);
     }
 
-    const u = userRecords[0];
-    const newVial = Math.min(100, (u.mixtureVialMl ?? 100) + 15);
-    const newExp = u.breathExp + 10;
-    const newLevel = newExp >= 50 ? 3 : newExp >= 20 ? 2 : 1;
+    const now = Date.now();
+    if (u.lastBreathPauseAt && now - u.lastBreathPauseAt < BREATH_PAUSE_COOLDOWN_MS) {
+      const nextBreathPauseAt = u.lastBreathPauseAt + BREATH_PAUSE_COOLDOWN_MS;
+      return c.json(
+        {
+          success: false,
+          error: 'Your vial is still settling from the last breath pause. Return a little later.',
+          nextBreathPauseAt
+        },
+        429
+      );
+    }
+
+    const newVial = Math.min(VIAL_MAX_ML, u.mixtureVialMl + BREATH_PAUSE_ML);
+    const newExp = u.breathExp + BREATH_PAUSE_XP;
+    const newLevel = breathLevelFor(newExp);
 
     await db
       .update(users)
@@ -121,6 +77,7 @@ userRoutes.post('/breathe', async (c) => {
         mixtureVialMl: newVial,
         breathExp: newExp,
         breathLevel: newLevel,
+        lastBreathPauseAt: now,
         updatedAt: new Date()
       })
       .where(eq(users.id, userId));
@@ -130,25 +87,32 @@ userRoutes.post('/breathe', async (c) => {
       mixtureVialMl: newVial,
       breathExp: newExp,
       breathLevel: newLevel,
-      message: 'Mindful breath completed: +15ml Soap Mixture infused into your vial.'
+      nextBreathPauseAt: now + BREATH_PAUSE_COOLDOWN_MS,
+      message: `Mindful breath completed: +${BREATH_PAUSE_ML}ml Soap Mixture infused into your vial.`
     });
   } catch (e) {
+    console.error(e);
     return c.json({ success: false, error: 'Failed to record breath pause' }, 500);
   }
 });
 
 // Update Profile Schema
 const UpdateProfileSchema = z.object({
-  nickname: z.string().min(1).max(40).optional(),
-  dob: z.string().optional(),
-  age: z.number().min(1).max(120).optional(),
-  pronouns: z.string().max(30).optional(),
-  location: z.string().max(60).optional(),
+  nickname: z.string().trim().min(1).max(40).optional(),
+  dob: z.string().trim().max(20).optional(),
+  age: z.number().int().min(1).max(120).optional(),
+  pronouns: z.string().trim().max(30).optional(),
+  location: z.string().trim().max(60).optional(),
   bio: z.string().max(500).optional(),
-  languages: z.array(z.string()).optional(),
-  exchangeInterest: z.string().optional(),
-  hobbies: z.array(z.string()).max(8).optional(),
-  unlockedBubbleTypes: z.array(z.string()).optional()
+  languages: LanguagesSchema.optional(),
+  exchangeInterest: z.string().trim().max(120).optional(),
+  hobbies: z.array(HobbySchema).max(8).optional(),
+  // Only the starter choices can be picked in the profile; other types are earned
+  unlockedBubbleTypes: z
+    .array(z.string().refine((t) => STARTER_BUBBLE_TYPES.includes(t), 'Only starter bubble types can be chosen'))
+    .min(1)
+    .max(2)
+    .optional()
 });
 
 // PATCH /api/me
@@ -158,49 +122,37 @@ userRoutes.patch('/me', zValidator('json', UpdateProfileSchema), async (c) => {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   const data = c.req.valid('json');
-  const isDbConnected = await checkDatabaseConnection();
-
-  if (!isDbConnected) {
-    return c.json({ success: true, message: 'Profile updated in offline state.' });
-  }
 
   try {
-    const updatePayload: Record<string, any> = { updatedAt: new Date() };
-    if (data.nickname) updatePayload.nickname = data.nickname.trim();
-    if (data.dob) updatePayload.dob = data.dob.trim();
+    const updatePayload: Record<string, unknown> = { updatedAt: new Date() };
+    if (data.nickname) updatePayload.nickname = data.nickname;
+    if (data.dob) updatePayload.dob = data.dob;
     if (data.age) updatePayload.age = data.age;
-    if (data.pronouns) updatePayload.pronouns = data.pronouns.trim();
-    if (data.location) updatePayload.location = data.location.trim();
+    if (data.pronouns) updatePayload.pronouns = data.pronouns;
+    if (data.location) updatePayload.location = data.location;
     if (data.bio !== undefined) updatePayload.bio = data.bio.trim();
     if (data.languages) updatePayload.languages = data.languages;
     if (data.exchangeInterest) updatePayload.exchangeInterest = data.exchangeInterest;
 
     await db.update(users).set(updatePayload).where(eq(users.id, userId));
 
-    // Update hobbies if provided
     if (data.hobbies) {
+      const uniqueHobbies = [...new Set(data.hobbies)];
       await db.delete(userHobbies).where(eq(userHobbies.userId, userId));
-      if (data.hobbies.length > 0) {
+      if (uniqueHobbies.length > 0) {
         await db.insert(userHobbies).values(
-          data.hobbies.map((h) => ({
-            id: `uh_${userId}_${h.replace(/\s+/g, '_')}`,
-            userId,
-            hobby: h
-          }))
+          uniqueHobbies.map((h) => ({ id: `uh_${userId}_${h.replace(/\s+/g, '_')}`, userId, hobby: h }))
         );
       }
     }
 
-    // Update starter types if provided
     if (data.unlockedBubbleTypes) {
+      // Replace only the starter picks; earned (non-starter) types are kept
+      const existing = await db.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
+      const earned = existing.map((t) => t.bubbleType).filter((t) => !STARTER_BUBBLE_TYPES.includes(t));
+      const next = [...new Set([...data.unlockedBubbleTypes, ...earned])];
       await db.delete(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
-      await db.insert(userUnlockedTypes).values(
-        data.unlockedBubbleTypes.map((t) => ({
-          id: `ut_${userId}_${t}`,
-          userId,
-          bubbleType: t
-        }))
-      );
+      await db.insert(userUnlockedTypes).values(next.map((t) => ({ id: `ut_${userId}_${t}`, userId, bubbleType: t })));
     }
 
     return c.json({ success: true, message: 'Soul profile updated successfully.' });
@@ -211,65 +163,18 @@ userRoutes.patch('/me', zValidator('json', UpdateProfileSchema), async (c) => {
 });
 
 // PATCH /api/me/avatar
-userRoutes.patch('/me/avatar', async (c) => {
+userRoutes.patch('/me/avatar', zValidator('json', AvatarSchema), async (c) => {
   const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
-  const avatarConfig = await c.req.json();
-  const isDbConnected = await checkDatabaseConnection();
+  const avatar = c.req.valid('json');
 
-  if (isDbConnected) {
-    try {
-      await db
-        .update(users)
-        .set({ avatar: avatarConfig, updatedAt: new Date() })
-        .where(eq(users.id, userId));
-    } catch (e) {
-      console.error(e);
-    }
+  try {
+    await db.update(users).set({ avatar, updatedAt: new Date() }).where(eq(users.id, userId));
+    return c.json({ success: true, message: '2D avatar customized successfully.' });
+  } catch (e) {
+    console.error(e);
+    return c.json({ success: false, error: 'Failed to update avatar.' }, 500);
   }
-
-  return c.json({ success: true, message: '2D avatar customized successfully.' });
-});
-
-// POST /api/me/breath-xp
-userRoutes.post('/me/breath-xp', async (c) => {
-  const userId = await getUserIdFromRequest(c);
-  if (!userId) {
-    return c.json({ success: false, error: 'Unauthorized' }, 401);
-  }
-  const { xp } = await c.req.json();
-  const isDbConnected = await checkDatabaseConnection();
-
-  if (isDbConnected) {
-    try {
-      const records = await db.select().from(users).where(eq(users.id, userId));
-      if (records.length > 0) {
-        const u = records[0];
-        const newExp = u.breathExp + (Number(xp) || 10);
-        const newLevel = newExp >= 50 ? 3 : newExp >= 20 ? 2 : 1;
-        const newEnergy = Math.min(100, u.dailyBreathEnergy + 5);
-
-        await db
-          .update(users)
-          .set({
-            breathExp: newExp,
-            breathLevel: newLevel,
-            dailyBreathEnergy: newEnergy,
-            updatedAt: new Date()
-          })
-          .where(eq(users.id, userId));
-
-        return c.json({
-          success: true,
-          data: { breathExp: newExp, breathLevel: newLevel, dailyBreathEnergy: newEnergy }
-        });
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
-  return c.json({ success: true, data: { breathExp: 10, breathLevel: 1, dailyBreathEnergy: 100 } });
 });

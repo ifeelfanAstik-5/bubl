@@ -6,11 +6,14 @@ import { zValidator } from '@hono/zod-validator';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { eq, and, gt, gte, isNull, desc, sql } from 'drizzle-orm';
 import { db, checkDatabaseConnection } from '../db';
-import { users, userHobbies, userUnlockedTypes, authOtps, bubbles, bubbleHobbies, NEUTRAL_AVATAR } from '../db/schema';
+import { users, userHobbies, userUnlockedTypes, authOtps, bubbles, bubbleHobbies, burstLogs, moderationWarnings, NEUTRAL_AVATAR } from '../db/schema';
 import { hashPassword, verifyPassword } from '../services/authService';
 import { sendOtpEmail } from '../services/emailService';
 import { issueSession, resolveSession, revokeSession, getRequestToken, clearSessionCookie } from '../services/sessionService';
 import { UserProfile, BubbleType } from '../../shared/types';
+import { BREATH_PAUSE_COOLDOWN_MS } from '../../shared/constants';
+import { analyzeTitle, analyzeContent } from '../../shared/moderation';
+import { AvatarSchema, HobbySchema, LanguagesSchema, BubbleColorSchema } from '../services/validation';
 
 export const authRoutes = new Hono();
 
@@ -36,8 +39,21 @@ export async function getUserIdFromRequest(c: Context): Promise<string | null> {
 }
 
 export async function buildUserProfile(u: typeof users.$inferSelect): Promise<UserProfile> {
-  const hobbiesRecords = await db.select().from(userHobbies).where(eq(userHobbies.userId, u.id));
-  const typesRecords = await db.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, u.id));
+  const [hobbiesRecords, typesRecords, burstsToday, warningRecords] = await Promise.all([
+    db.select().from(userHobbies).where(eq(userHobbies.userId, u.id)),
+    db.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, u.id)),
+    db
+      .select({ bubbleId: burstLogs.bubbleId })
+      .from(burstLogs)
+      .where(and(eq(burstLogs.userId, u.id), eq(burstLogs.burstDate, todayStr()))),
+    db
+      .select()
+      .from(moderationWarnings)
+      .where(eq(moderationWarnings.userId, u.id))
+      .orderBy(desc(moderationWarnings.createdAt))
+  ]);
+  const unlocked = typesRecords.map((t) => t.bubbleType) as BubbleType[];
+  const nextBreathPauseAt = u.lastBreathPauseAt ? u.lastBreathPauseAt + BREATH_PAUSE_COOLDOWN_MS : null;
   return {
     id: u.id,
     email: u.email || undefined,
@@ -53,19 +69,29 @@ export async function buildUserProfile(u: typeof users.$inferSelect): Promise<Us
     exchangeInterest: u.exchangeInterest,
     avatar: u.avatar,
     hobbies: hobbiesRecords.map((h) => h.hobby),
-    unlockedBubbleTypes: (typesRecords.map((t) => t.bubbleType) as BubbleType[]) || ['thought', 'echo'],
+    unlockedBubbleTypes: unlocked.length > 0 ? unlocked : ['thought', 'echo'],
     lastBubblePublishedAt: u.lastBubblePublishedAt,
     dailyBurstsRemaining: u.dailyBurstsRemaining,
     dailyBurstsResetDate: u.dailyBurstsResetDate,
-    burstBubbleIdsToday: [],
+    burstBubbleIdsToday: burstsToday.map((b) => b.bubbleId),
     breathLevel: u.breathLevel,
     breathExp: u.breathExp,
     dailyBreathEnergy: u.dailyBreathEnergy,
     mixtureVialMl: u.mixtureVialMl,
     lastDewRefillDate: u.lastDewRefillDate || undefined,
+    nextBreathPauseAt: nextBreathPauseAt && nextBreathPauseAt > Date.now() ? nextBreathPauseAt : null,
     moderationWarningsCount: u.moderationWarningsCount,
     suspendedUntil: u.suspendedUntil,
-    moderationWarningsHistory: []
+    moderationWarningsHistory: warningRecords.map((w) => ({
+      id: w.id,
+      bubbleId: w.bubbleId || '',
+      bubbleTitle: w.bubbleTitle,
+      flaggedWords: w.flaggedWords,
+      reason: w.reason,
+      issuedAt: w.createdAt.getTime(),
+      warningNumber: w.warningNumber,
+      resultedInSuspension: w.resultedInSuspension
+    }))
   };
 }
 
@@ -453,15 +479,15 @@ const OnboardSchema = z.object({
   latitude: z.number().optional(),
   longitude: z.number().optional(),
   bio: z.string().max(500).default(''),
-  languages: z.array(z.string()).min(1).default(['English']),
+  languages: LanguagesSchema.default(['English']),
   exchangeInterest: z.string().max(200).default(''),
-  hobbies: z.array(z.string()).min(3, 'Select at least 3 hobbies').max(8),
-  avatar: z.any(),
+  hobbies: z.array(HobbySchema).min(3, 'Select at least 3 hobbies').max(8),
+  avatar: AvatarSchema.optional(),
   firstBubble: z.object({
     title: z.string().min(1).max(120),
     content: z.string().min(1).max(2000),
-    bubbleType: z.string().default('thought'),
-    bubbleColor: z.string().default('#8D7B68')
+    bubbleType: z.enum(['thought', 'echo']).default('thought'),
+    bubbleColor: BubbleColorSchema.default('#8D7B68')
   }).optional()
 });
 
@@ -469,6 +495,21 @@ authRoutes.post('/onboard', zValidator('json', OnboardSchema), async (c) => {
   const data = c.req.valid('json');
   const normalizedEmail = data.email.toLowerCase().trim();
   const nickname = data.nickname.trim();
+
+  if (data.firstBubble) {
+    // The debut bubble follows the same public-airspace rules as any other bubble
+    const titleCheck = analyzeTitle(data.firstBubble.title);
+    const contentCheck = analyzeContent(data.firstBubble.content);
+    if (!titleCheck.isValid || !contentCheck.isClean) {
+      return c.json(
+        {
+          success: false,
+          error: titleCheck.rephraseMessage || contentCheck.rephraseGuidance || 'Bubble does not meet mindful guidelines.'
+        },
+        400
+      );
+    }
+  }
 
   if (!(await checkDatabaseConnection())) return dbUnavailable(c);
 

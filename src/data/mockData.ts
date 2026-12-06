@@ -124,48 +124,6 @@ export const THOUGHT_SPARKS = [
   }
 ];
 
-export const SENSITIVE_ANTI_DATING_KEYWORDS = [
-  // Romantic & dating solicitation
-  'dating',
-  'date me',
-  'hookup',
-  'hook up',
-  'single guy',
-  'single girl',
-  'single female',
-  'single male',
-  'seeking boyfriend',
-  'seeking girlfriend',
-  'looking for love',
-  'looking for romance',
-  'looking for soulmate',
-  'looking for a partner',
-  'cuddle',
-  'kiss',
-  'sexy',
-  'hot girl',
-  'hot guy',
-  'babe',
-  'bae',
-  'sugar daddy',
-  'sugar mommy',
-  'marry me',
-  'horny',
-  'attractive',
-  'lonely man',
-  'lonely woman',
-  'need a companion',
-  'desperate',
-  'flirt',
-  'flirting',
-  // Profanity & harassment
-  'hate',
-  'ugly',
-  'stupid',
-  'idiot',
-  'kill'
-];
-
 export const BUBBLE_TYPES: BubbleTypeDefinition[] = [
   {
     id: 'thought',

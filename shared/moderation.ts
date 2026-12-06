@@ -1,6 +1,11 @@
-import { SENSITIVE_ANTI_DATING_KEYWORDS, TITLE_MAX_WORDS } from './constants';
+import { TITLE_MAX_WORDS } from './constants';
 
-export const CRINGE_DATING_PATTERNS = [
+/**
+ * Single source of truth for flagged words. The server enforces it and the client
+ * uses it to warn before publishing, so both sides always agree.
+ */
+export const FLAGGED_KEYWORDS: string[] = [
+  // Romantic & dating solicitation
   'dating',
   'date me',
   'hookup',
@@ -37,11 +42,11 @@ export const CRINGE_DATING_PATTERNS = [
   'swipe left',
   'hit me up',
   'dm me',
+  'boyfriend material',
+  'girlfriend material',
   'intimacy',
-  'soulmate'
-];
-
-export const OFFENSIVE_PATTERNS = [
+  'soulmate',
+  // Profanity & harassment
   'hate',
   'ugly',
   'stupid',
@@ -50,8 +55,23 @@ export const OFFENSIVE_PATTERNS = [
   'trash',
   'disgusting',
   'freak',
-  'scam'
+  'scam',
+  'bitch',
+  'asshole',
+  'retard'
 ];
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Returns every flagged keyword found in the text (whole-word, case-insensitive). */
+export function findFlaggedKeywords(text: string): string[] {
+  if (!text) return [];
+  return FLAGGED_KEYWORDS.filter((keyword) =>
+    new RegExp(`\\b${escapeRegex(keyword)}\\b`, 'i').test(text)
+  );
+}
+
+export const LINK_REGEX = /(https?:\/\/[^\s]+)|(www\.[^\s]+)|(\b[a-z0-9-]+\.(com|org|net|io|co|app|me)\b)/i;
 
 export interface TitleAnalysisResult {
   isValid: boolean;
@@ -86,11 +106,7 @@ export function analyzeTitle(rawTitle: string): TitleAnalysisResult {
   const exceedsWordLimit = wordCount > TITLE_MAX_WORDS;
 
   const lower = trimmed.toLowerCase();
-  const detected = SENSITIVE_ANTI_DATING_KEYWORDS.filter((pattern) => {
-    const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-    return regex.test(lower);
-  });
+  const detected = findFlaggedKeywords(lower);
 
   const isValid = !exceedsWordLimit && detected.length === 0;
 
@@ -112,10 +128,8 @@ export function analyzeTitle(rawTitle: string): TitleAnalysisResult {
 
 export function cleanseTitle(rawTitle: string): string {
   let cleaned = rawTitle.trim();
-  SENSITIVE_ANTI_DATING_KEYWORDS.forEach((pattern) => {
-    const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-    cleaned = cleaned.replace(regex, '...');
+  FLAGGED_KEYWORDS.forEach((pattern) => {
+    cleaned = cleaned.replace(new RegExp(`\\b${escapeRegex(pattern)}\\b`, 'gi'), '...');
   });
   const words = cleaned.split(/\s+/).filter(Boolean);
   if (words.length > TITLE_MAX_WORDS) {
@@ -128,14 +142,9 @@ export function analyzeContent(rawContent: string): ContentAnalysisResult {
   const trimmed = rawContent.trim();
   const lower = trimmed.toLowerCase();
 
-  const detected = SENSITIVE_ANTI_DATING_KEYWORDS.filter((pattern) => {
-    const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-    return regex.test(lower);
-  });
+  const detected = findFlaggedKeywords(lower);
 
-  const urlRegex = /(https?:\/\/[^\s]+)|(www\.[^\s]+)|([a-z0-9]+\.(com|org|net|io|co|app))/i;
-  const containsLinks = urlRegex.test(trimmed);
+  const containsLinks = LINK_REGEX.test(trimmed);
 
   const mediaRegex = /\.(png|jpe?g|gif|webp|mp4|mov|mp3|wav|ogg)\b/i;
   const containsMedia = mediaRegex.test(trimmed);

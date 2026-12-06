@@ -27,7 +27,8 @@
     "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit",
     "test:e2e": "NODE_ENV=test tsx test-e2e.ts",
-    "test:auth": "NODE_ENV=test tsx scripts/test-standard-auth.ts"
+    "test:auth": "NODE_ENV=test tsx scripts/test-standard-auth.ts",
+    "test:safety": "NODE_ENV=test tsx scripts/test-safety.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

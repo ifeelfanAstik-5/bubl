@@ -1,83 +1,123 @@
+import crypto from 'crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
-import { db, checkDatabaseConnection } from '../db';
-import { messages, connections, users } from '../db/schema';
-import { eq, or, and, asc } from 'drizzle-orm';
+import { db } from '../db';
+import { messages, connections, users, burstLogs } from '../db/schema';
+import { eq, and, asc, desc, lte } from 'drizzle-orm';
 import { getUserIdFromRequest } from './auth';
 import { DirectMessage } from '../../shared/types';
+import {
+  MAX_ORBITS,
+  VIAL_MAX_ML,
+  LETTER_REPLY_ML,
+  LETTER_REPLY_XP,
+  breathLevelFor
+} from '../../shared/constants';
 import {
   getAtmosphericWind,
   calculateGeodesicDistanceKm,
   calculateWindPacedTransitMs
 } from '../services/weatherService';
+import {
+  activeCount,
+  findConnection,
+  isMediaUnlocked,
+  orderPair,
+  removedAtFor,
+  type ConnectionRow
+} from '../services/connectionService';
+import { isSuspended, loadUser } from '../services/userState';
+import { BubbleTypeSchema } from '../services/validation';
 
 export const messageRoutes = new Hono();
+
+const randomId = (prefix: string) => `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+function toDirectMessage(m: typeof messages.$inferSelect, conversationId: string, now: number): DirectMessage {
+  return {
+    id: m.id,
+    conversationId,
+    senderId: m.senderId,
+    recipientId: m.recipientId,
+    title: m.title || undefined,
+    body: m.body,
+    sentAt: m.sentAt,
+    deliveryDurationMs: m.deliveryDurationMs,
+    arrivalAt: m.arrivalAt,
+    isDelivered: now >= m.arrivalAt,
+    breathEffort: m.breathEffort as DirectMessage['breathEffort'],
+    bubbleType: m.bubbleType as DirectMessage['bubbleType'],
+    mediaAttachments: m.mediaAttachments || undefined
+  };
+}
+
+/** A letter is a reply when the pen pal's newest delivered letter arrived after my own last letter. */
+async function isReplyLetter(conn: ConnectionRow, me: string, friendId: string, now: number): Promise<boolean> {
+  const [theirs] = await db
+    .select({ arrivalAt: messages.arrivalAt })
+    .from(messages)
+    .where(and(eq(messages.connectionId, conn.id), eq(messages.senderId, friendId), lte(messages.arrivalAt, now)))
+    .orderBy(desc(messages.arrivalAt))
+    .limit(1);
+  if (!theirs) return false;
+  const [mine] = await db
+    .select({ sentAt: messages.sentAt })
+    .from(messages)
+    .where(and(eq(messages.connectionId, conn.id), eq(messages.senderId, me)))
+    .orderBy(desc(messages.sentAt))
+    .limit(1);
+  return !mine || theirs.arrivalAt > mine.sentAt;
+}
 
 // GET /api/orbits/:friendId/messages (Fetch correspondence thread with live delivery evaluation)
 messageRoutes.get('/:friendId/messages', async (c) => {
   const userId = await getUserIdFromRequest(c);
-  const friendId = c.req.param('friendId');
-  const isDbConnected = await checkDatabaseConnection();
-
-  if (!isDbConnected) {
-    return c.json({ success: true, data: [] });
+  if (!userId) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
+  const friendId = c.req.param('friendId');
 
   try {
-    const connRecords = await db
-      .select()
-      .from(connections)
-      .where(
-        or(
-          and(eq(connections.userAId, userId || ''), eq(connections.userBId, friendId)),
-          and(eq(connections.userAId, friendId), eq(connections.userBId, userId || ''))
-        )
-      );
-
-    if (connRecords.length === 0) {
+    const conn = await findConnection(userId, friendId);
+    if (!conn) {
       return c.json({ success: true, data: [] });
     }
 
-    const conn = connRecords[0];
     const rawMessages = await db
       .select()
       .from(messages)
       .where(eq(messages.connectionId, conn.id))
       .orderBy(asc(messages.sentAt));
 
+    // While I have silently removed this pen pal, letters they send me afterwards stay hidden.
+    const myRemovedAt = removedAtFor(conn, userId);
     const now = Date.now();
-    const evaluated: DirectMessage[] = rawMessages.map((m) => {
-      const isDelivered = now >= m.arrivalAt;
-      return {
-        id: m.id,
-        conversationId: friendId,
-        senderId: m.senderId,
-        recipientId: m.recipientId,
-        title: m.title || undefined,
-        body: m.body,
-        sentAt: m.sentAt,
-        deliveryDurationMs: m.deliveryDurationMs,
-        arrivalAt: m.arrivalAt,
-        isDelivered,
-        breathEffort: m.breathEffort as any,
-        bubbleType: m.bubbleType as any,
-        mediaAttachments: m.mediaAttachments || undefined
-      };
-    });
+    const visible = rawMessages.filter(
+      (m) => !(myRemovedAt && m.recipientId === userId && m.sentAt > myRemovedAt)
+    );
 
-    return c.json({ success: true, data: evaluated });
+    return c.json({ success: true, data: visible.map((m) => toDirectMessage(m, friendId, now)) });
   } catch (error) {
     console.error(error);
-    return c.json({ success: true, data: [] });
+    return c.json({ success: false, error: 'Failed to load correspondence.' }, 500);
   }
 });
 
+const MediaAttachmentSchema = z.object({
+  id: z.string().max(100),
+  type: z.enum(['photo', 'audio', 'video']),
+  url: z.string().max(2_000_000),
+  caption: z.string().max(300).optional(),
+  durationOrSize: z.string().max(50).optional()
+});
+
 const SendMessageSchema = z.object({
-  body: z.string().min(1),
-  bubbleType: z.string().default('thought'),
+  title: z.string().trim().max(120).optional(),
+  body: z.string().trim().min(1).max(5000),
+  bubbleType: BubbleTypeSchema.default('thought'),
   breathEffort: z.enum(['gentle', 'balanced', 'deep']).default('balanced'),
-  mediaAttachments: z.array(z.any()).optional()
+  mediaAttachments: z.array(MediaAttachmentSchema).max(4).optional()
 });
 
 // POST /api/orbits/:friendId/messages (Send paced bubble dispatch)
@@ -88,131 +128,136 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
   }
   const friendId = c.req.param('friendId');
   const data = c.req.valid('json');
-
-  const now = Date.now();
-  const isDbConnected = await checkDatabaseConnection();
-
-  let distanceKm = 1200;
-  let windSpeedKmH = 9;
-
-  if (isDbConnected) {
-    try {
-      const senderRecords = await db.select().from(users).where(eq(users.id, userId));
-      const recipientRecords = await db.select().from(users).where(eq(users.id, friendId));
-      if (senderRecords.length > 0 && recipientRecords.length > 0) {
-        const s = senderRecords[0];
-        const r = recipientRecords[0];
-        if (s.latitude && s.longitude && r.latitude && r.longitude) {
-          distanceKm = calculateGeodesicDistanceKm(s.latitude, s.longitude, r.latitude, r.longitude);
-          const weather = await getAtmosphericWind(s.latitude, s.longitude);
-          windSpeedKmH = weather.windSpeedKmH;
-        }
-
-        // Award +10ml Soap Mixture for thoughtful letter reply
-        const currentVial = s.mixtureVialMl ?? 100;
-        await db
-          .update(users)
-          .set({ mixtureVialMl: Math.min(100, currentVial + 10), updatedAt: new Date() })
-          .where(eq(users.id, userId));
-      }
-    } catch (e) {
-      console.error('Error computing letter transit:', e);
-    }
-  }
-
-  const deliveryDurationMs = calculateWindPacedTransitMs(distanceKm, windSpeedKmH, data.breathEffort);
-  const arrivalAt = now + deliveryDurationMs;
-
-  if (!isDbConnected) {
-    const fallbackMsg: DirectMessage = {
-      id: `msg-${now}`,
-      conversationId: friendId,
-      senderId: userId,
-      recipientId: friendId,
-      body: data.body,
-      sentAt: now,
-      deliveryDurationMs,
-      arrivalAt,
-      isDelivered: false,
-      breathEffort: data.breathEffort,
-      bubbleType: data.bubbleType as any,
-      mediaAttachments: data.mediaAttachments
-    };
-    return c.json({
-      success: true,
-      message: `Bubble sent! Airmail drift in progress (~${Math.round(deliveryDurationMs / 60000)}m).`,
-      data: fallbackMsg
-    });
+  if (friendId === userId) {
+    return c.json({ success: false, error: 'You cannot send a letter to yourself.' }, 400);
   }
 
   try {
-    // Find or create connection
-    let connRecords = await db
-      .select()
-      .from(connections)
-      .where(
-        or(
-          and(eq(connections.userAId, userId), eq(connections.userBId, friendId)),
-          and(eq(connections.userAId, friendId), eq(connections.userBId, userId))
-        )
+    const sender = await loadUser(userId);
+    if (!sender) {
+      return c.json({ success: false, error: 'User not found.' }, 404);
+    }
+    if (isSuspended(sender)) {
+      return c.json(
+        { success: false, error: 'Account suspended: you cannot send dispatches during your suspension.' },
+        403
       );
+    }
+    const [recipient] = await db.select().from(users).where(eq(users.id, friendId));
+    if (!recipient) {
+      return c.json({ success: false, error: 'Pen pal not found.' }, 404);
+    }
 
-    let connectionId = '';
-    if (connRecords.length === 0) {
-      connectionId = `conn_${now}_${Math.random().toString(36).substring(2, 6)}`;
-      await db.insert(connections).values({
-        id: connectionId,
-        userAId: userId,
-        userBId: friendId,
-        status: 'active',
-        lastMessageSnippet: data.body.substring(0, 80),
-        lastMessageTime: now
-      });
-    } else {
-      connectionId = connRecords[0].id;
-      await db
-        .update(connections)
-        .set({
+    let conn = await findConnection(userId, friendId);
+    if (conn && removedAtFor(conn, userId)) {
+      return c.json({ success: false, error: 'Restore this pen pal to your orbit before writing again.' }, 403);
+    }
+    if (!conn) {
+      // Pen pals are formed only by replying to a bubble you burst from that author.
+      const [proof] = await db
+        .select({ id: burstLogs.id })
+        .from(burstLogs)
+        .where(and(eq(burstLogs.userId, userId), eq(burstLogs.authorId, friendId)))
+        .limit(1);
+      if (!proof) {
+        return c.json(
+          { success: false, error: 'You can only start a correspondence by replying to a bubble you burst.' },
+          403
+        );
+      }
+      if ((await activeCount(userId)) >= MAX_ORBITS) {
+        return c.json(
+          {
+            success: false,
+            error: `Connection limit reached: you have ${MAX_ORBITS} active connections. Remove an inactive connection to add new ones.`
+          },
+          409
+        );
+      }
+    }
+
+    if (data.mediaAttachments?.length && !(conn && isMediaUnlocked(conn))) {
+      return c.json(
+        { success: false, error: 'Media sharing is locked until both pen pals approve the handshake.' },
+        403
+      );
+    }
+
+    const now = Date.now();
+    let distanceKm = 1200;
+    let windSpeedKmH = 9;
+    if (sender.latitude && sender.longitude && recipient.latitude && recipient.longitude) {
+      distanceKm = calculateGeodesicDistanceKm(sender.latitude, sender.longitude, recipient.latitude, recipient.longitude);
+      try {
+        windSpeedKmH = (await getAtmosphericWind(sender.latitude, sender.longitude)).windSpeedKmH;
+      } catch (e) {
+        console.error('Wind lookup failed, using calm default:', e);
+      }
+    }
+    const deliveryDurationMs = calculateWindPacedTransitMs(distanceKm, windSpeedKmH, data.breathEffort);
+    const arrivalAt = now + deliveryDurationMs;
+
+    const rewarded = conn ? await isReplyLetter(conn, userId, friendId, now) : false;
+
+    if (!conn) {
+      const [created] = await db
+        .insert(connections)
+        .values({
+          id: randomId('conn'),
+          ...orderPair(userId, friendId),
+          distanceKm: Math.round(distanceKm),
           lastMessageSnippet: data.body.substring(0, 80),
           lastMessageTime: now
         })
-        .where(eq(connections.id, connectionId));
+        .onConflictDoNothing()
+        .returning();
+      conn = created ?? (await findConnection(userId, friendId));
+      if (!conn) throw new Error('Connection could not be created');
+    } else if (!removedAtFor(conn, friendId)) {
+      // Keep the snippet unchanged when the recipient has removed the sender, so nothing leaks to them.
+      await db
+        .update(connections)
+        .set({ lastMessageSnippet: data.body.substring(0, 80), lastMessageTime: now })
+        .where(eq(connections.id, conn.id));
     }
 
-    const messageId = `msg_${now}_${Math.random().toString(36).substring(2, 6)}`;
-    await db.insert(messages).values({
-      id: messageId,
-      connectionId,
-      senderId: userId,
-      recipientId: friendId,
-      body: data.body,
-      bubbleType: data.bubbleType,
-      breathEffort: data.breathEffort,
-      sentAt: now,
-      deliveryDurationMs,
-      arrivalAt,
-      mediaAttachments: data.mediaAttachments
-    });
+    const [inserted] = await db
+      .insert(messages)
+      .values({
+        id: randomId('msg'),
+        connectionId: conn.id,
+        senderId: userId,
+        recipientId: friendId,
+        title: data.title,
+        body: data.body,
+        bubbleType: data.bubbleType,
+        breathEffort: data.breathEffort,
+        sentAt: now,
+        deliveryDurationMs,
+        arrivalAt,
+        mediaAttachments: data.mediaAttachments
+      })
+      .returning();
 
-    const newMsg: DirectMessage = {
-      id: messageId,
-      conversationId: friendId,
-      senderId: userId,
-      recipientId: friendId,
-      body: data.body,
-      sentAt: now,
-      deliveryDurationMs,
-      arrivalAt,
-      isDelivered: false,
-      breathEffort: data.breathEffort,
-      bubbleType: data.bubbleType as any,
-      mediaAttachments: data.mediaAttachments
-    };
+    // Rewards only for genuine replies to a delivered letter
+    let mixtureVialMl = sender.mixtureVialMl;
+    let breathExp = sender.breathExp;
+    let breathLevel = sender.breathLevel;
+    if (rewarded) {
+      mixtureVialMl = Math.min(VIAL_MAX_ML, mixtureVialMl + LETTER_REPLY_ML);
+      breathExp += LETTER_REPLY_XP[data.breathEffort];
+      breathLevel = breathLevelFor(breathExp);
+      await db
+        .update(users)
+        .set({ mixtureVialMl, breathExp, breathLevel, updatedAt: new Date() })
+        .where(eq(users.id, userId));
+    }
 
     return c.json({
       success: true,
       message: `Bubble dispatched! Traveling on atmospheric currents (~${Math.round(deliveryDurationMs / 60000)}m).`,
-      data: newMsg
+      data: toDirectMessage(inserted, friendId, now),
+      reward: { rewarded, mixtureVialMl, breathExp, breathLevel }
     });
   } catch (error) {
     console.error(error);

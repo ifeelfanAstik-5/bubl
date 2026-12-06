@@ -54,6 +54,7 @@ export interface UserProfile {
   dailyBreathEnergy: number; // e.g. 100/100
   mixtureVialMl: number; // 0 to 100ml of Soap Mixture
   lastDewRefillDate?: string; // YYYY-MM-DD
+  nextBreathPauseAt?: number | null; // When the next breath pause reward is available
   // Bubble Type unlocks
   unlockedBubbleTypes: BubbleType[];
   // Moderation & Suspension system

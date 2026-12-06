@@ -9,7 +9,6 @@ import {
   ModerationWarningRecord,
   WeatherCondition
 } from './types';
-import { processBubbleContentAsync } from './services/moderationService';
 import { apiClient } from './services/apiClient';
 import { Avatar2D } from './components/Avatar2D';
 import { FriendsSidebar } from './components/FriendsSidebar';
@@ -292,7 +291,7 @@ export default function App() {
     setNotificationToast('Bubble declined respectfully.');
   };
 
-  // Handler: Release a weekly bubble (Good titles released immediately; background service analyzes content asynchronously)
+  // Handler: Release a weekly bubble. It shows as "scanning" until the server's content review answers.
   const handlePublishBubble = (
     newBubbleData: Omit<BubblePost, 'id' | 'publishedAt'>
   ) => {
@@ -303,27 +302,17 @@ export default function App() {
       return;
     }
 
+    const tempId = `user-bubble-${Date.now()}`;
     const newBubble: BubblePost = {
       ...newBubbleData,
-      id: `user-bubble-${Date.now()}`,
+      id: tempId,
       publishedAt: Date.now(),
       moderationStatus: 'scanning'
     };
 
-    // Release to public airspace and user's published list immediately
+    // Show in the user's published list while the review runs
     setUserPublishedBubbles((prev) => [newBubble, ...prev]);
-    setBubbles((prev) => [newBubble, ...prev]);
-
-    // Update user's last published timestamp (1/week quota)
-    setCurrentUser((prev) => {
-      if (!prev) return null;
-      return {
-        ...prev,
-        lastBubblePublishedAt: Date.now()
-      };
-    });
-
-    awardBreathXP(30);
+    setNotificationToast('Bubble released! Content review underway...');
 
     apiClient
       .publishBubble({
@@ -336,101 +325,68 @@ export default function App() {
         promptQuestion: newBubble.promptQuestion
       })
       .then((res) => {
-        if (res && res.mixtureVialMl !== undefined) {
-          setCurrentUser((prev) =>
-            prev ? { ...prev, mixtureVialMl: res.mixtureVialMl! } : null
-          );
+        if (!res.success || !res.bubbleId) {
+          // The server refused it (quota, vial, suspension...): nothing was published
+          setUserPublishedBubbles((prev) => prev.filter((b) => b.id !== tempId));
+          setNotificationToast(res.error || 'Your bubble could not be released. Please try again.');
+          return;
         }
-      });
 
-    setNotificationToast(
-      'Bubble released to airspace! Asynchronous content review underway...'
-    );
-
-    // Run Asynchronous Content Moderation Service in the background
-    processBubbleContentAsync(
-      newBubble.id,
-      newBubble.title,
-      newBubble.content,
-      newBubble.promptQuestion
-    ).then((result) => {
-      if (!result.approved) {
-        // Bring down the bubble from public board immediately
-        setBubbles((prev) => prev.filter((b) => b.id !== newBubble.id));
-
-        // Mark as taken down in user's published bubbles with reason
-        setUserPublishedBubbles((prev) =>
-          prev.map((b) =>
-            b.id === newBubble.id
-              ? {
-                  ...b,
-                  moderationStatus: 'flagged_taken_down',
-                  flaggedReason: result.reason,
-                  flaggedKeywords: result.flaggedWords
-                }
-              : b
-          )
+        const serverId = res.bubbleId;
+        setCurrentUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                lastBubblePublishedAt: Date.now(),
+                mixtureVialMl: res.mixtureVialMl ?? prev.mixtureVialMl,
+                breathExp: res.breathExp ?? prev.breathExp,
+                breathLevel: res.breathLevel ?? prev.breathLevel
+              }
+            : null
         );
 
-        // Record warning and check 3-warning suspension rule
-        setCurrentUser((prev) => {
-          if (!prev) return null;
-          const currentCount = prev.moderationWarningsCount || 0;
-          const newWarningCount = currentCount + 1;
-          const willSuspend = newWarningCount >= 3;
-          const suspendedUntil = willSuspend
-            ? Date.now() + 7 * 24 * 60 * 60 * 1000
-            : prev.suspendedUntil;
-
-          const warningRecord: ModerationWarningRecord = {
-            id: `warn-${Date.now()}`,
-            bubbleId: newBubble.id,
-            bubbleTitle: newBubble.title,
-            flaggedWords: result.flaggedWords,
-            reason:
-              result.reason ||
-              'Sensitive or cringe keywords detected during background content review.',
-            issuedAt: Date.now(),
-            warningNumber: newWarningCount,
-            resultedInSuspension: willSuspend
-          };
-
-          const updated: UserProfile = {
-            ...prev,
-            moderationWarningsCount: newWarningCount,
-            suspendedUntil,
-            moderationWarningsHistory: [
-              warningRecord,
-              ...(prev.moderationWarningsHistory || [])
-            ]
-          };
-
-          localStorage.setItem('bubble_user_profile_v2', JSON.stringify(updated));
-
-          // Open moderation warning modal immediately
-          setActiveWarningRecord(warningRecord);
+        const warning = res.moderation?.warning;
+        if (res.moderation?.approved === false && warning) {
+          // Brought down by content review: mark it in the archive and show the warning
+          setUserPublishedBubbles((prev) =>
+            prev.map((b) =>
+              b.id === tempId
+                ? {
+                    ...b,
+                    id: serverId,
+                    moderationStatus: 'flagged_taken_down',
+                    flaggedReason: warning.reason,
+                    flaggedKeywords: warning.flaggedWords
+                  }
+                : b
+            )
+          );
+          setCurrentUser((prev) => {
+            if (!prev) return null;
+            const updated: UserProfile = {
+              ...prev,
+              moderationWarningsCount: warning.warningNumber,
+              suspendedUntil: warning.resultedInSuspension
+                ? warning.issuedAt + 7 * 24 * 60 * 60 * 1000
+                : prev.suspendedUntil,
+              moderationWarningsHistory: [warning, ...(prev.moderationWarningsHistory || [])]
+            };
+            localStorage.setItem('bubble_user_profile_v2', JSON.stringify(updated));
+            return updated;
+          });
+          setActiveWarningRecord(warning);
           setIsWarningModalOpen(true);
+          setNotificationToast(
+            `⚠️ Your bubble "${newBubble.title}" was brought down by Content Moderation.`
+          );
+          return;
+        }
 
-          return updated;
-        });
-
-        setNotificationToast(
-          `⚠️ Your bubble "${newBubble.title}" was brought down by Content Moderation.`
-        );
-      } else {
-        // Approved cleanly!
-        setUserPublishedBubbles((prev) =>
-          prev.map((b) =>
-            b.id === newBubble.id ? { ...b, moderationStatus: 'clean' } : b
-          )
-        );
-        setBubbles((prev) =>
-          prev.map((b) =>
-            b.id === newBubble.id ? { ...b, moderationStatus: 'clean' } : b
-          )
-        );
-      }
-    });
+        // Approved cleanly: it now drifts in the public airspace
+        const published: BubblePost = { ...newBubble, id: serverId, moderationStatus: 'clean' };
+        setUserPublishedBubbles((prev) => prev.map((b) => (b.id === tempId ? published : b)));
+        setBubbles((prev) => [published, ...prev]);
+      });
   };
 
   // Handler: Reset warnings and suspension for developer test
@@ -542,13 +498,29 @@ export default function App() {
       )
     );
 
-    awardBreathXP(effort === 'deep' ? 20 : effort === 'gentle' ? 15 : 10);
-
-    apiClient.sendMessage(selectedFriend.id, {
-      body: data.body,
-      breathEffort: effort,
-      mediaAttachments: data.mediaAttachments
-    });
+    const friendId = selectedFriend.id;
+    apiClient
+      .sendMessage(friendId, {
+        body: data.body,
+        breathEffort: effort,
+        mediaAttachments: data.mediaAttachments
+      })
+      .then((res) => {
+        if (!res.success) {
+          // Not sent: take the optimistic letter back out and explain why
+          setDirectMessages((prev) => ({
+            ...prev,
+            [friendId]: (prev[friendId] || []).filter((m) => m.id !== newMsg.id)
+          }));
+          setNotificationToast(res.error || 'Your letter could not be sent. Please try again.');
+          return;
+        }
+        // Rewards come from the server: only genuine replies earn mixture and XP
+        if (res.reward) {
+          const { mixtureVialMl, breathExp, breathLevel } = res.reward;
+          setCurrentUser((prev) => (prev ? { ...prev, mixtureVialMl, breathExp, breathLevel } : null));
+        }
+      });
 
     setNotificationToast(
       `Bubble sent to ${selectedFriend.name}. Airmail drift in progress (~${Math.round(deliveryMs / 60000)}m).`
@@ -586,14 +558,17 @@ export default function App() {
               ...f,
               mediaHandshake: {
                 ...f.mediaHandshake,
-                approvedByMe: true,
-                approvedByThem: true
+                approvedByMe: true
               }
             }
           : f
       )
     );
-    setNotificationToast('Mutual media handshake approved! Media unlocked.');
+    setNotificationToast(
+      friends.find((f) => f.id === friendId)?.mediaHandshake.approvedByThem
+        ? 'Mutual media handshake approved! Media unlocked.'
+        : 'Media handshake approved on your side.'
+    );
   };
 
   // Fast-Forward Transit Tester tool
@@ -766,8 +741,12 @@ export default function App() {
             {/* Soap Mixture Vial Widget */}
             <MixtureVialWidget
               mixtureVialMl={currentUser.mixtureVialMl ?? 100}
+              nextBreathPauseAt={currentUser.nextBreathPauseAt}
               onVialRefilled={(newMl) =>
                 setCurrentUser((prev) => (prev ? { ...prev, mixtureVialMl: newMl } : null))
+              }
+              onBreathPauseCooldown={(next) =>
+                setCurrentUser((prev) => (prev ? { ...prev, nextBreathPauseAt: next } : null))
               }
             />
 

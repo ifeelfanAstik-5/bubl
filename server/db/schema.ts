@@ -1,6 +1,13 @@
-import { pgTable, text, integer, bigint, boolean, timestamp, jsonb, real } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, bigint, boolean, timestamp, jsonb, real, uniqueIndex } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { AvatarConfig, MediaAttachment } from '../../shared/types';
+
+export interface ConnectionHandshake {
+  aRequested: boolean;
+  aApproved: boolean;
+  bRequested: boolean;
+  bApproved: boolean;
+}
 
 export const NEUTRAL_AVATAR: AvatarConfig = {
   skinColor: '#F5D0C5',
@@ -42,6 +49,7 @@ export const users = pgTable('users', {
   lastBubblePublishedAt: bigint('last_bubble_published_at', { mode: 'number' }),
   moderationWarningsCount: integer('moderation_warnings_count').notNull().default(0),
   suspendedUntil: bigint('suspended_until', { mode: 'number' }),
+  lastBreathPauseAt: bigint('last_breath_pause_at', { mode: 'number' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
 });
@@ -89,36 +97,45 @@ export const bubbleHobbies = pgTable('bubble_hobbies', {
 });
 
 // DAILY BURST LOGS
-export const burstLogs = pgTable('burst_logs', {
-  id: text('id').primaryKey(),
-  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  bubbleId: text('bubble_id').notNull().references(() => bubbles.id, { onDelete: 'cascade' }),
-  burstDate: text('burst_date').notNull(), // YYYY-MM-DD
-  burstAt: timestamp('burst_at', { withTimezone: true }).notNull().defaultNow()
-});
+export const burstLogs = pgTable(
+  'burst_logs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    bubbleId: text('bubble_id').notNull().references(() => bubbles.id, { onDelete: 'cascade' }),
+    // Author of the burst bubble: proves the reader may open a correspondence with them
+    authorId: text('author_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    burstDate: text('burst_date').notNull(), // YYYY-MM-DD
+    burstAt: timestamp('burst_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [uniqueIndex('burst_logs_user_bubble_day_idx').on(t.userId, t.bubbleId, t.burstDate)]
+);
 
 // CONNECTIONS / PEN PAL ORBITS (Max 50 Quota)
-export const connections = pgTable('connections', {
-  id: text('id').primaryKey(),
-  userAId: text('user_a_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  userBId: text('user_b_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  status: text('status').notNull().default('active'), // 'active' | 'removed_by_a' | 'removed_by_b'
-  distanceKm: integer('distance_km').notNull().default(5000),
-  mediaHandshake: jsonb('media_handshake').$type<{
-    requestedByMe: boolean;
-    requestedByThem: boolean;
-    approvedByMe: boolean;
-    approvedByThem: boolean;
-  }>().notNull().default({
-    requestedByMe: false,
-    requestedByThem: false,
-    approvedByMe: false,
-    approvedByThem: false
-  }),
-  lastMessageSnippet: text('last_message_snippet').default(''),
-  lastMessageTime: bigint('last_message_time', { mode: 'number' }).default(0),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
-});
+export const connections = pgTable(
+  'connections',
+  {
+    id: text('id').primaryKey(),
+    // userAId is always the lexicographically smaller id, so a pair maps to exactly one row
+    userAId: text('user_a_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    userBId: text('user_b_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    // Silent one-sided removal: each side has its own removal timestamp (null = active for that side)
+    removedByAAt: bigint('removed_by_a_at', { mode: 'number' }),
+    removedByBAt: bigint('removed_by_b_at', { mode: 'number' }),
+    distanceKm: integer('distance_km').notNull().default(5000),
+    // Media handshake stored per side; translated to the viewer's perspective by connectionService
+    mediaHandshake: jsonb('media_handshake').$type<ConnectionHandshake>().notNull().default({
+      aRequested: false,
+      aApproved: false,
+      bRequested: false,
+      bApproved: false
+    }),
+    lastMessageSnippet: text('last_message_snippet').default(''),
+    lastMessageTime: bigint('last_message_time', { mode: 'number' }).default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [uniqueIndex('connections_pair_idx').on(t.userAId, t.userBId)]
+);
 
 // DISPATCHES / MESSAGES (Paced by wind & breath duration)
 export const messages = pgTable('messages', {
