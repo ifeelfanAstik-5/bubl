@@ -2,25 +2,46 @@ import React, { useState } from 'react';
 import { Droplets, Wind, Sparkles, X, Heart } from 'lucide-react';
 import { apiClient } from '../services/apiClient';
 import { playVialSloshSound, playDewChimeSound } from '../services/soundEffects';
+import { BREATH_PAUSE_COOLDOWN_MS, BREATH_PAUSE_ML } from '../../shared/constants';
+
+const COOLDOWN_HOURS = Math.round(BREATH_PAUSE_COOLDOWN_MS / (60 * 60 * 1000));
+
+function formatWait(ms: number): string {
+  const totalMinutes = Math.max(1, Math.ceil(ms / 60000));
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
 
 interface MixtureVialWidgetProps {
   mixtureVialMl: number;
+  nextBreathPauseAt?: number | null;
   onVialRefilled: (newMl: number) => void;
+  onBreathPauseCooldown: (nextBreathPauseAt: number) => void;
 }
 
 export const MixtureVialWidget: React.FC<MixtureVialWidgetProps> = ({
   mixtureVialMl,
-  onVialRefilled
+  nextBreathPauseAt,
+  onVialRefilled,
+  onBreathPauseCooldown
 }) => {
   const [isTooltipOpen, setIsTooltipOpen] = useState(false);
   const [isBreathingModalOpen, setIsBreathingModalOpen] = useState(false);
   const [breathPhase, setBreathPhase] = useState<'inhale' | 'hold' | 'exhale' | 'rest'>('inhale');
   const [breathTimer, setBreathTimer] = useState(16);
   const [isBreathingActive, setIsBreathingActive] = useState(false);
+  const [breathError, setBreathError] = useState<string | null>(null);
+
+  // The breath pause rewards at most once every few hours; show how long until the next one.
+  const waitMs = nextBreathPauseAt ? nextBreathPauseAt - Date.now() : 0;
+  const isCoolingDown = waitMs > 0;
 
   const fillPercentage = Math.min(100, Math.max(5, mixtureVialMl));
 
   const startBreathingPause = () => {
+    if (isCoolingDown) return;
+    setBreathError(null);
     setIsBreathingModalOpen(true);
     setIsBreathingActive(true);
     setBreathTimer(16);
@@ -43,9 +64,12 @@ export const MixtureVialWidget: React.FC<MixtureVialWidgetProps> = ({
         setIsBreathingActive(false);
         // Award refill
         apiClient.takeBreathPause().then((res) => {
-          if (res) {
+          if (res.nextBreathPauseAt) onBreathPauseCooldown(res.nextBreathPauseAt);
+          if (res.success && res.mixtureVialMl !== undefined) {
             onVialRefilled(res.mixtureVialMl);
             playDewChimeSound();
+          } else {
+            setBreathError(res.error || 'The breath pause could not be recorded. Please try again later.');
           }
         });
       }
@@ -115,7 +139,7 @@ export const MixtureVialWidget: React.FC<MixtureVialWidgetProps> = ({
               <div className="flex items-center gap-2">
                 <Wind className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                 <span>
-                  <strong>+15ml:</strong> Mindful breath pause
+                  <strong>+{BREATH_PAUSE_ML}ml:</strong> Mindful breath pause (every {COOLDOWN_HOURS}h)
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -128,14 +152,19 @@ export const MixtureVialWidget: React.FC<MixtureVialWidgetProps> = ({
 
             <button
               type="button"
+              disabled={isCoolingDown}
               onClick={() => {
                 setIsTooltipOpen(false);
                 startBreathingPause();
               }}
-              className="w-full py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-amber-50 font-serif text-xs font-medium flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+              className="w-full py-2 rounded-xl bg-amber-800 hover:bg-amber-900 disabled:bg-stone-400 disabled:cursor-not-allowed text-amber-50 font-serif text-xs font-medium flex items-center justify-center gap-1.5 shadow-xs transition-colors"
             >
               <Wind className="w-3.5 h-3.5" />
-              <span>Take a 16s Breath Pause (+15ml)</span>
+              <span>
+                {isCoolingDown
+                  ? `Next breath pause in ${formatWait(waitMs)}`
+                  : `Take a 16s Breath Pause (+${BREATH_PAUSE_ML}ml)`}
+              </span>
             </button>
           </div>
         )}
@@ -150,12 +179,12 @@ export const MixtureVialWidget: React.FC<MixtureVialWidgetProps> = ({
                 Mindful Restoration
               </span>
               <h3 className="font-serif text-xl text-stone-900 pt-2">
-                {isBreathingActive ? 'Breathe with the Atmosphere' : 'Mixture Infused!'}
+                {isBreathingActive ? 'Breathe with the Atmosphere' : breathError ? 'Vial Still Settling' : 'Mixture Infused!'}
               </h3>
               <p className="text-xs text-stone-500 font-serif">
                 {isBreathingActive
                   ? 'Gently expand your lungs and let your mind settle.'
-                  : '+15ml of fresh Soap Mixture has been added to your vial.'}
+                  : breathError || `+${BREATH_PAUSE_ML}ml of fresh Soap Mixture has been added to your vial.`}
               </p>
             </div>
 

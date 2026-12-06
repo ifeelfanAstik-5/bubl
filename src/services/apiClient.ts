@@ -4,7 +4,8 @@ import {
   Friend,
   DirectMessage,
   AvatarConfig,
-  WeatherCondition
+  WeatherCondition,
+  ModerationWarningRecord
 } from '../../shared/types';
 
 const RAW_API_URL = (import.meta as any).env?.VITE_API_URL || '';
@@ -56,6 +57,25 @@ class ApiClient {
 
   hasToken(): boolean {
     return Boolean(this.token);
+  }
+
+  /** Like request(), but returns the whole JSON body and status so callers can read errors and extra fields. */
+  private async call<T = any>(endpoint: string, options: RequestInit = {}): Promise<{ ok: boolean; status: number; body: T | null }> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string>)
+    };
+    if (this.token) {
+      headers['Authorization'] = `Bearer ${this.token}`;
+    }
+    try {
+      const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers, credentials: 'include' });
+      if (res.status === 401) this.clearToken();
+      const body = await res.json().catch(() => null);
+      return { ok: res.ok, status: res.status, body };
+    } catch {
+      return { ok: false, status: 0, body: null };
+    }
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T | null> {
@@ -287,10 +307,16 @@ class ApiClient {
     return res !== null;
   }
 
-  async takeBreathPause(): Promise<{ mixtureVialMl: number; breathExp: number; breathLevel: number } | null> {
-    return this.request('/users/breathe', {
-      method: 'POST'
-    });
+  async takeBreathPause(): Promise<{
+    success: boolean;
+    mixtureVialMl?: number;
+    breathExp?: number;
+    breathLevel?: number;
+    nextBreathPauseAt?: number;
+    error?: string;
+  }> {
+    const { body } = await this.call('/users/breathe', { method: 'POST' });
+    return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
   }
 
   async refillVial(action: 'breath_pause' | 'read_letter'): Promise<{ mixtureVialMl: number } | null> {
@@ -327,11 +353,17 @@ class ApiClient {
     hobbies: string[];
     mixtureEssence?: string;
     promptQuestion?: string;
-  }): Promise<{ success: boolean; bubbleId?: string; mixtureVialMl?: number; error?: string } | null> {
-    return this.request('/bubbles', {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
+  }): Promise<{
+    success: boolean;
+    bubbleId?: string;
+    mixtureVialMl?: number;
+    breathExp?: number;
+    breathLevel?: number;
+    moderation?: { approved: boolean; warning?: ModerationWarningRecord };
+    error?: string;
+  }> {
+    const { body } = await this.call('/bubbles', { method: 'POST', body: JSON.stringify(payload) });
+    return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
   }
 
   async getMyBubbles(): Promise<BubblePost[]> {
@@ -388,11 +420,17 @@ class ApiClient {
       breathEffort?: 'gentle' | 'balanced' | 'deep';
       mediaAttachments?: any[];
     }
-  ): Promise<DirectMessage | null> {
-    return this.request<DirectMessage>(`/orbits/${friendId}/messages`, {
+  ): Promise<{
+    success: boolean;
+    data?: DirectMessage;
+    reward?: { rewarded: boolean; mixtureVialMl: number; breathExp: number; breathLevel: number };
+    error?: string;
+  }> {
+    const { body } = await this.call(`/orbits/${friendId}/messages`, {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+    return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
   }
 
   // DEV TOOLS
