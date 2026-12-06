@@ -1,0 +1,199 @@
+/**
+ * Safety regression suite: the server must enforce every rule the UI shows.
+ * Run against a disposable database:
+ *   npm run test:safety   (sets NODE_ENV=test)
+ */
+import crypto from 'crypto';
+import app from '../server/index';
+import { db, client } from '../server/db';
+import { users, bubbles, burstLogs, messages, userUnlockedTypes, moderationWarnings } from '../server/db/schema';
+import { createSession } from '../server/services/sessionService';
+import { eq, inArray } from 'drizzle-orm';
+
+function expect(condition: unknown, message: string) {
+  if (!condition) throw new Error(message);
+  console.log(`✓ ${message}`);
+}
+
+const createdUserIds: string[] = [];
+
+async function makeUser(name: string) {
+  const id = `user_test_${crypto.randomBytes(6).toString('hex')}`;
+  const today = new Date().toISOString().split('T')[0];
+  await db.insert(users).values({
+    id,
+    email: `${id}@bubl.test`,
+    nickname: `${name}_${id.slice(-6)}`,
+    latitude: 55.95,
+    longitude: -3.19,
+    dailyBurstsResetDate: today,
+    lastDewRefillDate: today
+  });
+  await db.insert(userUnlockedTypes).values([
+    { id: `ut_${id}_thought`, userId: id, bubbleType: 'thought' },
+    { id: `ut_${id}_echo`, userId: id, bubbleType: 'echo' }
+  ]);
+  createdUserIds.push(id);
+  const token = await createSession(id);
+  return { id, token };
+}
+
+type U = Awaited<ReturnType<typeof makeUser>>;
+
+function call(user: U | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  return app.request(path, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(user ? { Authorization: `Bearer ${user.token}` } : {}),
+      ...headers
+    },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+}
+
+async function makeBubble(author: U) {
+  const id = `bubble_test_${crypto.randomBytes(5).toString('hex')}`;
+  await db.insert(bubbles).values({
+    id,
+    authorId: author.id,
+    title: 'Quiet morning tea',
+    content: 'x'.repeat(50),
+    bubbleType: 'thought',
+    bubbleColor: '#EDF3F7',
+    moderationStatus: 'clean'
+  });
+  return id;
+}
+
+const cleanBubble = {
+  title: 'Rain on the old library roof',
+  content: 'I spent the afternoon listening to rain on the library skylight while reading old letters.',
+  bubbleType: 'thought',
+  bubbleColor: '#EDF3F7',
+  hobbies: ['Literature']
+};
+
+async function run() {
+  console.log('🫧 Bubl safety regression suite\n');
+  const alice = await makeUser('alice');
+  const bob = await makeUser('bob');
+  const carol = await makeUser('carol');
+
+  // --- Bubbles ---------------------------------------------------------------
+  const aliceBubble = await makeBubble(alice);
+  expect((await call(bob, 'DELETE', `/api/bubbles/${aliceBubble}`)).status === 404, "deleting someone else's bubble returns 404");
+  expect((await call(null, 'DELETE', `/api/bubbles/${aliceBubble}`)).status === 401, 'deleting a bubble requires login');
+  expect((await db.select().from(bubbles).where(eq(bubbles.id, aliceBubble))).length === 1, 'the bubble still exists');
+
+  expect((await call(alice, 'POST', '/api/bubbles/burst', { bubbleId: aliceBubble })).status === 404, 'you cannot burst your own bubble');
+  const burst1 = await (await call(bob, 'POST', '/api/bubbles/burst', { bubbleId: aliceBubble })).json();
+  const burst2 = await (await call(bob, 'POST', '/api/bubbles/burst', { bubbleId: aliceBubble })).json();
+  expect(burst1.data?.dailyBurstsRemaining === 2 && burst2.data?.alreadyBurst && burst2.data?.dailyBurstsRemaining === 2, 're-reading a bubble today costs no burst quota');
+
+  const lockedType = await call(alice, 'POST', '/api/bubbles', { ...cleanBubble, bubbleType: 'ember' });
+  expect(lockedType.status === 403, 'publishing a locked bubble type is refused');
+
+  // --- Dev routes --------------------------------------------------------------
+  process.env.NODE_ENV = 'production';
+  expect((await call(alice, 'POST', '/api/dev/accelerate-winds')).status === 404, 'dev routes return 404 in production');
+  process.env.NODE_ENV = 'test';
+  expect((await call(null, 'POST', '/api/dev/accelerate-winds')).status === 401, 'dev routes require login');
+
+  // --- Connections & messages ---------------------------------------------------
+  const stranger = await call(carol, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Hello there' });
+  expect(stranger.status === 403, 'messaging a user whose bubble you never burst is refused');
+
+  const first = await (await call(bob, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Your rain bubble moved me.' })).json();
+  expect(first.success && first.reward?.rewarded === false, 'first letter after a burst is sent, without a reply reward');
+
+  // Unrelated letters must be untouched by another user's accelerate-winds
+  const carolBubble = await makeBubble(carol);
+  await call(alice, 'POST', '/api/bubbles/burst', { bubbleId: carolBubble });
+  const toCarol = await (await call(alice, 'POST', `/api/orbits/${carol.id}/messages`, { body: 'Lovely bubble.' })).json();
+  await call(bob, 'POST', '/api/dev/accelerate-winds');
+  const [carolMsg] = await db.select().from(messages).where(eq(messages.id, toCarol.data.id));
+  expect(carolMsg.arrivalAt > Date.now(), "accelerate-winds leaves other users' letters alone");
+  // Deliver bob's letter to alice
+  await call(alice, 'POST', '/api/dev/accelerate-winds');
+
+  const aliceBefore = (await (await call(alice, 'GET', '/api/me')).json()).data;
+  const reply = await (await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, { body: 'Thank you, I loved yours too.', breathEffort: 'deep' })).json();
+  expect(reply.reward?.rewarded && reply.reward.mixtureVialMl === Math.min(100, aliceBefore.mixtureVialMl + 10), 'a reply to a delivered letter earns +10ml');
+  const again = await (await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, { body: 'And one more thought.' })).json();
+  expect(again.success && again.reward?.rewarded === false, 'a second letter in a row earns nothing');
+
+  // --- Handshake -----------------------------------------------------------------
+  expect((await call(alice, 'POST', `/api/orbits/${bob.id}/handshake`, { action: 'approve' })).status === 409, 'approving a handshake nobody requested returns 409');
+  await call(alice, 'POST', `/api/orbits/${bob.id}/handshake`, { action: 'request' });
+  const media = { body: 'A photo', mediaAttachments: [{ id: 'm1', type: 'photo', url: 'data:image/png;base64,AAAA' }] };
+  expect((await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, media)).status === 403, 'media is refused before both sides approve');
+  const bobView = (await (await call(bob, 'GET', '/api/orbits')).json()).data.find((f: any) => f.id === alice.id);
+  expect(bobView.mediaHandshake.requestedByThem && !bobView.mediaHandshake.approvedByMe, 'the other side sees the request but has not approved');
+  await call(bob, 'POST', `/api/orbits/${alice.id}/handshake`, { action: 'approve' });
+  expect((await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, media)).status === 200, 'media is allowed after both approve');
+
+  // --- Silent removal ----------------------------------------------------------------
+  await call(alice, 'POST', `/api/orbits/${bob.id}/release`);
+  const aliceSees = (await (await call(alice, 'GET', '/api/orbits')).json()).data.find((f: any) => f.id === bob.id);
+  const bobSees = (await (await call(bob, 'GET', '/api/orbits')).json()).data.find((f: any) => f.id === alice.id);
+  expect(aliceSees.status === 'removed' && bobSees.status === 'active', 'removal is one-sided: the removed pen pal still sees "active"');
+  const hidden = await (await call(bob, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Are you still there?' })).json();
+  expect(hidden.success, "the removed pen pal's letter is accepted (nothing is revealed to them)");
+  await call(alice, 'POST', '/api/dev/accelerate-winds');
+  const aliceThread = (await (await call(alice, 'GET', `/api/orbits/${bob.id}/messages`)).json()).data;
+  expect(!aliceThread.some((m: any) => m.id === hidden.data.id), 'their new letter is hidden from the remover');
+  expect((await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, { body: 'hi' })).status === 403, 'the remover must restore before writing again');
+  expect((await call(null, 'GET', `/api/orbits/${bob.id}/messages`)).status === 401, 'reading a thread requires login');
+
+  // --- Rewards: breath pause --------------------------------------------------------
+  const breath1 = await call(carol, 'POST', '/api/users/breathe');
+  const breath2 = await call(carol, 'POST', '/api/users/breathe');
+  const breath2Json = await breath2.json();
+  expect(breath1.status === 200 && breath2.status === 429 && breath2Json.nextBreathPauseAt > Date.now(), 'a second breath pause within 6h returns 429 with nextBreathPauseAt');
+  expect((await call(carol, 'POST', '/api/me/breath-xp', { xp: 100000 })).status === 404, 'the free-XP endpoint is gone');
+
+  // --- Profile input -------------------------------------------------------------------
+  expect((await call(carol, 'PATCH', '/api/me', { unlockedBubbleTypes: ['ember'] })).status === 400, 'unlocking a non-starter type via profile is refused');
+  expect((await call(carol, 'PATCH', '/api/me', { hobbies: ['Not A Real Hobby'] })).status === 400, 'unknown hobbies are refused');
+  expect((await call(carol, 'PATCH', '/api/me/avatar', { evil: true })).status === 400, 'malformed avatars are refused');
+
+  // --- Moderation strikes -----------------------------------------------------------------
+  const flagged = { ...cleanBubble, content: 'I am looking for love and someone to flirt with on quiet rainy evenings.' };
+  for (let i = 1; i <= 3; i++) {
+    await db.update(users).set({ lastBubblePublishedAt: null, mixtureVialMl: 100 }).where(eq(users.id, carol.id));
+    const res = await (await call(carol, 'POST', '/api/bubbles', flagged)).json();
+    if (!res.success || res.moderation?.approved !== false || res.moderation.warning?.warningNumber !== i) {
+      throw new Error(`strike ${i} not recorded: ${JSON.stringify(res)}`);
+    }
+  }
+  const warnings = await db.select().from(moderationWarnings).where(eq(moderationWarnings.userId, carol.id));
+  const carolMe = (await (await call(carol, 'GET', '/api/me')).json()).data;
+  expect(warnings.length === 3 && carolMe.suspendedUntil > Date.now() && carolMe.moderationWarningsHistory.length === 3, 'three flagged bubbles record three warnings and suspend the account');
+  expect((await call(carol, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'hello' })).status === 403, 'a suspended user cannot send letters');
+  const flaggedInAtmosphere = (await (await call(bob, 'GET', '/api/bubbles/atmosphere')).json()).data.some((b: any) => b.authorId === carol.id && b.title === flagged.title);
+  expect(!flaggedInAtmosphere, 'taken-down bubbles never drift in the atmosphere');
+
+  // --- CORS --------------------------------------------------------------------------------
+  const evil = await app.request('/api/me', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'GET' } });
+  expect(!evil.headers.get('access-control-allow-origin'), 'CORS preflight from an unknown origin gets no allow-origin header');
+  const local = await app.request('/api/me', { method: 'OPTIONS', headers: { Origin: 'http://localhost:3000', 'Access-Control-Request-Method': 'GET' } });
+  expect(local.headers.get('access-control-allow-origin') === 'http://localhost:3000', 'CORS allows the local web app outside production');
+
+  console.log('\n🎉 All safety checks passed.');
+}
+
+run()
+  .then(() => 0)
+  .catch((err) => {
+    console.error('❌ Test failed:', err);
+    return 1;
+  })
+  .then(async (code) => {
+    if (createdUserIds.length) {
+      await db.delete(burstLogs).where(inArray(burstLogs.userId, createdUserIds));
+      await db.delete(users).where(inArray(users.id, createdUserIds));
+    }
+    await client.end();
+    process.exit(code);
+  });

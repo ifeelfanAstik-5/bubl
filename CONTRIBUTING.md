@@ -60,7 +60,7 @@ Bubl supports two database modes:
 | `EMAIL_FROM` | Optional sender override | `Bubl <bubl.app@gmail.com>` |
 | `PORT` | API server port (default: 3001) | `3001` |
 | `NODE_ENV` | Environment mode | `development` / `production` |
-| `CLIENT_URL` | Web client origin for CORS | `http://localhost:3000` |
+| `CLIENT_URL` | Web client origin(s) allowed by CORS, comma-separated. Only these origins can call the API (localhost:3000 is also allowed outside production) | `http://localhost:3000` |
 | `VITE_API_URL` | Frontend API base URL (set in Vercel or `.env.local`) | `https://bubl-api.up.railway.app` |
 
 ---
@@ -126,9 +126,10 @@ This tests:
 1. Health endpoint & runtime status.
 2. Neon Postgres connection and SSL handshake.
 3. Auth hardening (`npm run test:auth`): code throttling, lockout, single use, DB sessions, Google token rejection.
-4. OTP generation, database verification, and user creation.
-5. Mindful bubble publishing and retrieval.
-6. **Automatic teardown & cleanup of all created rows**.
+4. Safety rules (`npm run test:safety`): bubble ownership, burst quota, pen-pal formation, silent removal, media handshake, reply-only rewards, breath pause cooldown, moderation strikes and suspension, dev routes off in production, CORS.
+5. OTP generation, database verification, and user creation.
+6. Mindful bubble publishing and retrieval.
+7. **Automatic teardown & cleanup of all created rows**.
 
 ---
 
