@@ -1,23 +1,33 @@
 import { Hono } from 'hono';
-import { db, checkDatabaseConnection } from '../db';
+import { db } from '../db';
 import { messages, users } from '../db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { getUserIdFromRequest } from './auth';
 
-export const devRoutes = new Hono();
+type DevEnv = { Variables: { userId: string } };
 
-// POST /api/dev/accelerate-winds (Fast-forward delivery of all in-transit dispatches)
-devRoutes.post('/accelerate-winds', async (c) => {
-  const isDbConnected = await checkDatabaseConnection();
+export const devRoutes = new Hono<DevEnv>();
 
-  if (isDbConnected) {
-    try {
-      // Set arrivalAt of all messages to 1 second in the past
-      await db.update(messages).set({ arrivalAt: Date.now() - 1000 });
-    } catch (e) {
-      console.error(e);
-    }
+// Developer tools never exist in production, and always act only on the caller's own data.
+devRoutes.use('*', async (c, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    return c.json({ success: false, error: 'Not found' }, 404);
   }
+  const userId = await getUserIdFromRequest(c);
+  if (!userId) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  c.set('userId', userId);
+  await next();
+});
+
+// POST /api/dev/accelerate-winds (Fast-forward delivery of the caller's in-transit dispatches)
+devRoutes.post('/accelerate-winds', async (c) => {
+  const userId = c.get('userId');
+  await db
+    .update(messages)
+    .set({ arrivalAt: Date.now() - 1000 })
+    .where(or(eq(messages.senderId, userId), eq(messages.recipientId, userId)));
 
   return c.json({
     success: true,
@@ -27,26 +37,11 @@ devRoutes.post('/accelerate-winds', async (c) => {
 
 // POST /api/dev/reset-suspension (Clear moderation strikes and lift suspension)
 devRoutes.post('/reset-suspension', async (c) => {
-  const userId = await getUserIdFromRequest(c);
-  if (!userId) {
-    return c.json({ success: false, error: 'Unauthorized' }, 401);
-  }
-  const isDbConnected = await checkDatabaseConnection();
-
-  if (isDbConnected) {
-    try {
-      await db
-        .update(users)
-        .set({
-          moderationWarningsCount: 0,
-          suspendedUntil: null,
-          updatedAt: new Date()
-        })
-        .where(eq(users.id, userId));
-    } catch (e) {
-      console.error(e);
-    }
-  }
+  const userId = c.get('userId');
+  await db
+    .update(users)
+    .set({ moderationWarningsCount: 0, suspendedUntil: null, updatedAt: new Date() })
+    .where(eq(users.id, userId));
 
   return c.json({
     success: true,

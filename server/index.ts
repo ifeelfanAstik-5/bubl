@@ -15,12 +15,22 @@ import { checkDatabaseConnection } from './db';
 const app = new Hono();
 const PORT = Number(process.env.PORT) || 3001;
 
+// Only the Bubl web app may call the API with credentials. CLIENT_URL may hold a comma-separated list.
+const allowedOrigins = new Set(
+  [
+    ...(process.env.CLIENT_URL || '').split(','),
+    ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000', 'http://127.0.0.1:3000'])
+  ]
+    .map((o) => o.trim().replace(/\/$/, ''))
+    .filter(Boolean)
+);
+
 // Middlewares
 app.use('*', logger());
 app.use(
   '*',
   cors({
-    origin: (origin) => origin || '*',
+    origin: (origin) => (allowedOrigins.has(origin) ? origin : null),
     credentials: true,
     allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
