@@ -34,21 +34,32 @@ export const messageRoutes = new Hono();
 
 const randomId = (prefix: string) => `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
-function toDirectMessage(m: typeof messages.$inferSelect, conversationId: string, now: number): DirectMessage {
+/**
+ * Shapes a stored letter for one viewer. A letter still drifting towards the viewer is sealed:
+ * its title, words and media stay on the server until it arrives.
+ */
+function toDirectMessage(
+  m: typeof messages.$inferSelect,
+  conversationId: string,
+  now: number,
+  viewerId: string
+): DirectMessage {
+  const isDelivered = now >= m.arrivalAt;
+  const sealed = !isDelivered && m.recipientId === viewerId;
   return {
     id: m.id,
     conversationId,
     senderId: m.senderId,
     recipientId: m.recipientId,
-    title: m.title || undefined,
-    body: m.body,
+    title: sealed ? undefined : m.title || undefined,
+    body: sealed ? '' : m.body,
     sentAt: m.sentAt,
     deliveryDurationMs: m.deliveryDurationMs,
     arrivalAt: m.arrivalAt,
-    isDelivered: now >= m.arrivalAt,
+    isDelivered,
     breathEffort: m.breathEffort as DirectMessage['breathEffort'],
     bubbleType: m.bubbleType as DirectMessage['bubbleType'],
-    mediaAttachments: m.mediaAttachments || undefined
+    mediaAttachments: sealed ? undefined : m.mediaAttachments || undefined
   };
 }
 
@@ -103,7 +114,7 @@ messageRoutes.get('/:friendId/messages', async (c) => {
 
     return c.json({
       success: true,
-      data: visible.map((m) => toDirectMessage(m, friendId, now))
+      data: visible.map((m) => toDirectMessage(m, friendId, now, userId))
     });
   } catch (error) {
     console.error(error);
@@ -300,7 +311,7 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
     return c.json({
       success: true,
       message: `Bubble dispatched! Traveling on atmospheric currents (~${Math.round(deliveryDurationMs / 60000)}m).`,
-      data: toDirectMessage(inserted, friendId, now),
+      data: toDirectMessage(inserted, friendId, now, userId),
       reward: { rewarded, mixtureVialMl, breathExp, breathLevel }
     });
   } catch (error) {

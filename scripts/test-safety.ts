@@ -108,6 +108,18 @@ async function run() {
   const first = await (await call(bob, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Your rain bubble moved me.' })).json();
   expect(first.success && first.reward?.rewarded === false, 'first letter after a burst is sent, without a reply reward');
 
+  // Replying to a burst bubble forms the pen pal on both sides
+  const aliceOrbits = (await (await call(alice, 'GET', '/api/orbits')).json()).data;
+  const bobInAlice = aliceOrbits.find((f: any) => f.id === bob.id);
+  expect(bobInAlice && bobInAlice.status === 'active' && bobInAlice.inTransitCount === 1, 'a reply to a burst bubble forms a pen pal with one letter in flight');
+  expect(bobInAlice.lastMessageSnippet === '', 'the pen-pal preview does not reveal a letter still in flight');
+
+  // A letter in flight stays sealed for the recipient, but the sender can reread it
+  const aliceSealed = (await (await call(alice, 'GET', `/api/orbits/${bob.id}/messages`)).json()).data.find((m: any) => m.id === first.data.id);
+  expect(aliceSealed && aliceSealed.body === '' && !aliceSealed.isDelivered, 'the recipient cannot read a letter before it arrives');
+  const bobCopy = (await (await call(bob, 'GET', `/api/orbits/${alice.id}/messages`)).json()).data.find((m: any) => m.id === first.data.id);
+  expect(bobCopy && bobCopy.body === 'Your rain bubble moved me.', 'the sender can reread their own letter in flight');
+
   // Unrelated letters must be untouched by another user's accelerate-winds
   const carolBubble = await makeBubble(carol);
   await call(alice, 'POST', '/api/bubbles/burst', { bubbleId: carolBubble });
@@ -117,6 +129,8 @@ async function run() {
   expect(carolMsg.arrivalAt > Date.now(), "accelerate-winds leaves other users' letters alone");
   // Deliver bob's letter to alice
   await call(alice, 'POST', '/api/dev/accelerate-winds');
+  const aliceOpened = (await (await call(alice, 'GET', `/api/orbits/${bob.id}/messages`)).json()).data.find((m: any) => m.id === first.data.id);
+  expect(aliceOpened.isDelivered && aliceOpened.body === 'Your rain bubble moved me.', 'once it arrives, the letter opens for the recipient');
 
   const aliceBefore = (await (await call(alice, 'GET', '/api/me')).json()).data;
   const reply = await (await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, { body: 'Thank you, I loved yours too.', breathEffort: 'deep' })).json();
@@ -153,6 +167,9 @@ async function run() {
   const breath2Json = await breath2.json();
   expect(breath1.status === 200 && breath2.status === 429 && breath2Json.nextBreathPauseAt > Date.now(), 'a second breath pause within 6h returns 429 with nextBreathPauseAt');
   expect((await call(carol, 'POST', '/api/me/breath-xp', { xp: 100000 })).status === 404, 'the free-XP endpoint is gone');
+  const dave = await makeUser('dave');
+  const racing = await Promise.all([call(dave, 'POST', '/api/users/breathe'), call(dave, 'POST', '/api/users/breathe')]);
+  expect(racing.filter((r) => r.status === 200).length === 1, 'two breath pauses sent at the same moment reward only once');
 
   // --- Profile input -------------------------------------------------------------------
   expect((await call(carol, 'PATCH', '/api/me', { unlockedBubbleTypes: ['ember'] })).status === 400, 'unlocking a non-starter type via profile is refused');
