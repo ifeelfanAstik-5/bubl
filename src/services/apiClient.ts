@@ -297,13 +297,6 @@ class ApiClient {
     return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
   }
 
-  async refillVial(action: 'breath_pause' | 'read_letter'): Promise<{ mixtureVialMl: number } | null> {
-    return this.request('/auth/refill-vial', {
-      method: 'POST',
-      body: JSON.stringify({ action })
-    });
-  }
-
   // ATMOSPHERIC WEATHER & WINDS
   async getWeather(lat: number, lon: number): Promise<WeatherCondition | null> {
     return this.request<WeatherCondition>(`/weather/current?lat=${lat}&lon=${lon}`);
