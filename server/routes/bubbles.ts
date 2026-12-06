@@ -2,15 +2,29 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { db, checkDatabaseConnection } from '../db';
-import { bubbles, bubbleHobbies, burstLogs, users } from '../db/schema';
+import crypto from 'crypto';
+import { bubbles, bubbleHobbies, burstLogs, users, userUnlockedTypes, moderationWarnings } from '../db/schema';
 import { eq, and, desc, ne } from 'drizzle-orm';
 import { getUserIdFromRequest } from './auth';
 import { analyzeTitle, analyzeContent } from '../../shared/moderation';
-import { WEEKLY_PUBLISH_INTERVAL_MS } from '../../shared/constants';
-import { BubblePost } from '../../shared/types';
+import {
+  WEEKLY_PUBLISH_INTERVAL_MS,
+  DAILY_BURSTS_LIMIT,
+  BUBBLE_COST_ML,
+  BURST_XP,
+  PUBLISH_XP,
+  MAX_WARNINGS_BEFORE_SUSPENSION,
+  SUSPENSION_DURATION_MS,
+  breathLevelFor
+} from '../../shared/constants';
+import { BubblePost, ModerationWarningRecord } from '../../shared/types';
+import { isSuspended, loadUser, todayStr, type UserRow } from '../services/userState';
+import { BubbleTypeSchema, BubbleColorSchema, HobbySchema } from '../services/validation';
 import { calculateGeodesicDistanceKm } from '../services/weatherService';
 
 export const bubbleRoutes = new Hono();
+
+const randomId = (prefix: string) => `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
 const DEFAULT_AVATAR = {
   skinColor: '#F5D0C5',
@@ -117,71 +131,87 @@ bubbleRoutes.get('/atmosphere', async (c) => {
   }
 });
 
-// POST /api/bubbles/burst
-bubbleRoutes.post('/burst', async (c) => {
+const BurstSchema = z.object({ bubbleId: z.string().min(1).max(200) });
+
+// POST /api/bubbles/burst (Open a drifting bubble: 3 per day, re-reading today's bubbles is free)
+bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
   const userId = await getUserIdFromRequest(c);
   if (!userId) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
-  const { bubbleId } = await c.req.json();
-  const isDbConnected = await checkDatabaseConnection();
-
-  if (!isDbConnected) {
-    return c.json({
-      success: true,
-      message: 'Bubble burst offline. Daily quota decremented, 10 XP awarded.'
-    });
-  }
+  const { bubbleId } = c.req.valid('json');
 
   try {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const userRecords = await db.select().from(users).where(eq(users.id, userId));
-    if (userRecords.length === 0) {
+    const u = await loadUser(userId);
+    if (!u) {
       return c.json({ success: false, error: 'User not found.' }, 404);
     }
-
-    const u = userRecords[0];
-    if (u.dailyBurstsRemaining <= 0 && u.dailyBurstsResetDate === todayStr) {
+    if (isSuspended(u)) {
       return c.json(
-        {
-          success: false,
-          error: 'Daily burst limit reached: 3 of 5 bubbles opened today.'
-        },
+        { success: false, error: 'Account suspended: you cannot burst community bubbles during your suspension.' },
+        403
+      );
+    }
+
+    const [bubble] = await db.select().from(bubbles).where(eq(bubbles.id, bubbleId));
+    if (!bubble || bubble.moderationStatus !== 'clean' || bubble.authorId === userId) {
+      return c.json({ success: false, error: 'Bubble not found.' }, 404);
+    }
+
+    const today = todayStr();
+    const [already] = await db
+      .select({ id: burstLogs.id })
+      .from(burstLogs)
+      .where(and(eq(burstLogs.userId, userId), eq(burstLogs.bubbleId, bubbleId), eq(burstLogs.burstDate, today)));
+
+    if (already) {
+      return c.json({
+        success: true,
+        data: {
+          alreadyBurst: true,
+          dailyBurstsRemaining: u.dailyBurstsRemaining,
+          breathExp: u.breathExp,
+          breathLevel: u.breathLevel
+        }
+      });
+    }
+
+    if (u.dailyBurstsRemaining <= 0) {
+      return c.json(
+        { success: false, error: `Daily burst limit reached: ${DAILY_BURSTS_LIMIT} bubbles opened today.` },
         429
       );
     }
 
-    // Decrement daily quota and award 10 Breath XP
-    const newRemaining = Math.max(0, u.dailyBurstsRemaining - 1);
-    const newExp = u.breathExp + 10;
-    const newLevel = newExp >= 50 ? 3 : newExp >= 20 ? 2 : 1;
+    const inserted = await db
+      .insert(burstLogs)
+      .values({ id: randomId('bl'), userId, bubbleId, authorId: bubble.authorId, burstDate: today })
+      .onConflictDoNothing()
+      .returning({ id: burstLogs.id });
+    if (inserted.length === 0) {
+      // A concurrent request already recorded this burst
+      return c.json({
+        success: true,
+        data: {
+          alreadyBurst: true,
+          dailyBurstsRemaining: u.dailyBurstsRemaining,
+          breathExp: u.breathExp,
+          breathLevel: u.breathLevel
+        }
+      });
+    }
 
+    const newRemaining = u.dailyBurstsRemaining - 1;
+    const newExp = u.breathExp + BURST_XP;
+    const newLevel = breathLevelFor(newExp);
     await db
       .update(users)
-      .set({
-        dailyBurstsRemaining: newRemaining,
-        dailyBurstsResetDate: todayStr,
-        breathExp: newExp,
-        breathLevel: newLevel,
-        updatedAt: new Date()
-      })
+      .set({ dailyBurstsRemaining: newRemaining, breathExp: newExp, breathLevel: newLevel, updatedAt: new Date() })
       .where(eq(users.id, userId));
-
-    // Record burst log
-    await db.insert(burstLogs).values({
-      id: `bl_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      userId,
-      bubbleId,
-      burstDate: todayStr
-    });
 
     return c.json({
       success: true,
-      data: {
-        dailyBurstsRemaining: newRemaining,
-        breathExp: newExp,
-        breathLevel: newLevel
-      }
+      data: { alreadyBurst: false, dailyBurstsRemaining: newRemaining, breathExp: newExp, breathLevel: newLevel }
     });
   } catch (error) {
     console.error(error);
@@ -191,16 +221,51 @@ bubbleRoutes.post('/burst', async (c) => {
 
 // Create Bubble Schema
 const CreateBubbleSchema = z.object({
-  title: z.string().min(4),
-  content: z.string().min(40),
-  bubbleType: z.string().default('thought'),
-  bubbleColor: z.string().default('#8D7B68'),
-  breathEffort: z.string().default('balanced'),
-  hobbies: z.array(z.string()).min(1).max(4),
-  promptQuestion: z.string().optional()
+  title: z.string().trim().min(4).max(120),
+  content: z.string().trim().min(40).max(5000),
+  bubbleType: BubbleTypeSchema.default('thought'),
+  bubbleColor: BubbleColorSchema.default('#8D7B68'),
+  breathEffort: z.enum(['gentle', 'balanced', 'deep']).default('balanced'),
+  hobbies: z.array(HobbySchema).min(1).max(4),
+  promptQuestion: z.string().trim().max(300).optional()
 });
 
-// POST /api/bubbles (Publish a weekly bubble)
+/** Records a moderation warning and suspends the account on the third strike. */
+async function issueWarning(
+  u: UserRow,
+  bubbleId: string,
+  bubbleTitle: string,
+  flaggedWords: string[],
+  reason: string
+): Promise<ModerationWarningRecord> {
+  const warningNumber = u.moderationWarningsCount + 1;
+  const resultedInSuspension = warningNumber >= MAX_WARNINGS_BEFORE_SUSPENSION;
+  const id = randomId('warn');
+  const issuedAt = Date.now();
+
+  await db.insert(moderationWarnings).values({
+    id,
+    userId: u.id,
+    bubbleId,
+    bubbleTitle,
+    flaggedWords,
+    reason,
+    warningNumber,
+    resultedInSuspension
+  });
+  await db
+    .update(users)
+    .set({
+      moderationWarningsCount: warningNumber,
+      ...(resultedInSuspension ? { suspendedUntil: issuedAt + SUSPENSION_DURATION_MS } : {}),
+      updatedAt: new Date()
+    })
+    .where(eq(users.id, u.id));
+
+  return { id, bubbleId, bubbleTitle, flaggedWords, reason, issuedAt, warningNumber, resultedInSuspension };
+}
+
+// POST /api/bubbles (Publish a weekly bubble; content is reviewed before it can drift)
 bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
   const userId = await getUserIdFromRequest(c);
   if (!userId) {
@@ -208,94 +273,57 @@ bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
   }
   const data = c.req.valid('json');
 
-  // 1. Strict Server-Side Title Analysis (10 words max, clean of sensitive keywords)
+  // 1. Title must be short and clean before release (the user is asked to rephrase, no strike)
   const titleCheck = analyzeTitle(data.title);
   if (!titleCheck.isValid) {
     return c.json(
-      {
-        success: false,
-        error: titleCheck.rephraseMessage || 'Title does not meet mindful guidelines.'
-      },
+      { success: false, error: titleCheck.rephraseMessage || 'Title does not meet mindful guidelines.' },
       400
     );
-  }
-
-  // 2. Content privacy & format validation
-  const contentCheck = analyzeContent(data.content);
-  if (!contentCheck.isClean) {
-    return c.json(
-      {
-        success: false,
-        error: contentCheck.rephraseGuidance || 'Content does not meet mindful guidelines.'
-      },
-      400
-    );
-  }
-
-  const isDbConnected = await checkDatabaseConnection();
-  if (!isDbConnected) {
-    const newBubble: BubblePost = {
-      id: `bubble-user-${Date.now()}`,
-      authorId: userId,
-      authorName: 'Haruki',
-      authorAge: 26,
-      authorLocation: 'Kyoto, Japan',
-      authorAvatar: DEFAULT_AVATAR,
-      title: data.title,
-      content: data.content,
-      hobbies: data.hobbies,
-      publishedAt: Date.now(),
-      distanceKm: 0,
-      bubbleColor: data.bubbleColor,
-      bubbleType: data.bubbleType as any,
-      promptQuestion: data.promptQuestion,
-      isUserBubble: true,
-      moderationStatus: 'clean'
-    };
-    return c.json({ success: true, data: newBubble });
   }
 
   try {
-    // 3. Check User & Mixture Vial (Requires 25ml)
-    const userRecords = await db.select().from(users).where(eq(users.id, userId));
-    if (userRecords.length === 0) {
+    const u = await loadUser(userId);
+    if (!u) {
       return c.json({ success: false, error: 'User not found.' }, 404);
     }
-    const u = userRecords[0];
-
-    if (u.suspendedUntil && u.suspendedUntil > Date.now()) {
+    if (isSuspended(u)) {
       return c.json({ success: false, error: 'Account suspended.' }, 403);
     }
 
-    const currentVial = u.mixtureVialMl ?? 100;
-    if (currentVial < 25) {
+    const unlocked = await db
+      .select({ bubbleType: userUnlockedTypes.bubbleType })
+      .from(userUnlockedTypes)
+      .where(eq(userUnlockedTypes.userId, userId));
+    if (!unlocked.some((t) => t.bubbleType === data.bubbleType)) {
+      return c.json({ success: false, error: 'This bubble type is not unlocked yet.' }, 403);
+    }
+
+    if (u.mixtureVialMl < BUBBLE_COST_ML) {
       return c.json(
         {
           success: false,
-          error: 'Your Soap Mixture Vial is low (25ml required to blow a bubble). Take a mindful breath pause or await morning dew.'
+          error: `Your Soap Mixture Vial is low (${BUBBLE_COST_ML}ml required to blow a bubble). Take a mindful breath pause or await morning dew.`
         },
         400
       );
     }
 
-    if (
-      u.lastBubblePublishedAt &&
-      Date.now() - u.lastBubblePublishedAt < WEEKLY_PUBLISH_INTERVAL_MS
-    ) {
+    if (u.lastBubblePublishedAt && Date.now() - u.lastBubblePublishedAt < WEEKLY_PUBLISH_INTERVAL_MS) {
       const daysLeft = Math.ceil(
-        (WEEKLY_PUBLISH_INTERVAL_MS - (Date.now() - u.lastBubblePublishedAt)) /
-          (24 * 60 * 60 * 1000)
+        (WEEKLY_PUBLISH_INTERVAL_MS - (Date.now() - u.lastBubblePublishedAt)) / (24 * 60 * 60 * 1000)
       );
       return c.json(
-        {
-          success: false,
-          error: `Weekly quota: You may blow a new bubble in ${daysLeft} days.`
-        },
+        { success: false, error: `Weekly quota: You may blow a new bubble in ${daysLeft} days.` },
         429
       );
     }
 
-    const bubbleId = `bubble_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    // 2. Content review: flagged words or links bring the bubble down and issue a warning
+    const contentCheck = analyzeContent(`${data.content} ${data.promptQuestion || ''}`);
+    const approved = contentCheck.isClean;
+
+    const bubbleId = randomId('bubble');
     await db.insert(bubbles).values({
       id: bubbleId,
       authorId: userId,
@@ -305,44 +333,54 @@ bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
       bubbleType: data.bubbleType,
       bubbleColor: data.bubbleColor,
       breathEffort: data.breathEffort,
-      mixtureEssence: (data as any).mixtureEssence || 'Mindful Solution',
+      mixtureEssence: 'Mindful Solution',
       latitude: u.latitude,
       longitude: u.longitude,
       isUserBubble: true,
-      moderationStatus: 'clean',
+      moderationStatus: approved ? 'clean' : 'flagged_taken_down',
       distanceKm: 0
     });
 
-    // Insert hobbies tags
-    for (const h of data.hobbies) {
-      await db.insert(bubbleHobbies).values({
-        id: `bh_${bubbleId}_${h.replace(/\s+/g, '_')}`,
-        bubbleId,
-        hobby: h
-      });
-    }
+    const uniqueHobbies = [...new Set(data.hobbies)];
+    await db.insert(bubbleHobbies).values(
+      uniqueHobbies.map((h) => ({ id: `bh_${bubbleId}_${h.replace(/\s+/g, '_')}`, bubbleId, hobby: h }))
+    );
 
-    // Award 25 Breath XP, deduct 25ml mixture vial, and update lastBubblePublishedAt
-    const newExp = (u.breathExp || 0) + 25;
-    const newLevel = newExp >= 50 ? 3 : newExp >= 20 ? 2 : 1;
-    const newVial = Math.max(0, currentVial - 25);
-
+    // The mixture and the weekly slot are spent either way; XP is earned only by a clean bubble.
+    const mixtureVialMl = Math.max(0, u.mixtureVialMl - BUBBLE_COST_ML);
+    const breathExp = approved ? u.breathExp + PUBLISH_XP : u.breathExp;
+    const breathLevel = breathLevelFor(breathExp);
     await db
       .update(users)
-      .set({
-        mixtureVialMl: newVial,
-        lastBubblePublishedAt: Date.now(),
-        breathExp: newExp,
-        breathLevel: newLevel,
-        updatedAt: new Date()
-      })
+      .set({ mixtureVialMl, lastBubblePublishedAt: Date.now(), breathExp, breathLevel, updatedAt: new Date() })
       .where(eq(users.id, userId));
+
+    let warning: ModerationWarningRecord | undefined;
+    if (!approved) {
+      const flaggedWords = contentCheck.detectedSensitiveKeywords.length
+        ? contentCheck.detectedSensitiveKeywords
+        : contentCheck.containsLinks
+          ? ['unauthorized_link']
+          : ['unauthorized_media'];
+      warning = await issueWarning(
+        u,
+        bubbleId,
+        data.title,
+        flaggedWords,
+        contentCheck.rephraseGuidance || 'Content review flagged this bubble.'
+      );
+    }
 
     return c.json({
       success: true,
-      message: 'Bubble blown into the atmosphere! 25ml Soap Mixture spent, 25 Breath XP awarded.',
+      message: approved
+        ? `Bubble blown into the atmosphere! ${BUBBLE_COST_ML}ml Soap Mixture spent, ${PUBLISH_XP} Breath XP awarded.`
+        : 'Your bubble was brought down by content review.',
       bubbleId,
-      mixtureVialMl: newVial
+      mixtureVialMl,
+      breathExp,
+      breathLevel,
+      moderation: { approved, warning }
     });
   } catch (error) {
     console.error(error);
@@ -410,17 +448,18 @@ bubbleRoutes.get('/mine', async (c) => {
   }
 });
 
-// DELETE /api/bubbles/:id
+// DELETE /api/bubbles/:id (Only the author can unpublish their own bubble)
 bubbleRoutes.delete('/:id', async (c) => {
-  const bubbleId = c.req.param('id');
-  const isDbConnected = await checkDatabaseConnection();
-
-  if (isDbConnected) {
-    try {
-      await db.delete(bubbles).where(eq(bubbles.id, bubbleId));
-    } catch (e) {
-      console.error(e);
-    }
+  const userId = await getUserIdFromRequest(c);
+  if (!userId) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  const deleted = await db
+    .delete(bubbles)
+    .where(and(eq(bubbles.id, c.req.param('id')), eq(bubbles.authorId, userId)))
+    .returning({ id: bubbles.id });
+  if (deleted.length === 0) {
+    return c.json({ success: false, error: 'Bubble not found.' }, 404);
   }
 
   return c.json({ success: true, message: 'Bubble gently popped from airspace.' });
