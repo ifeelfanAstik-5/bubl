@@ -6,14 +6,12 @@ import { zValidator } from '@hono/zod-validator';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { eq, and, gt, gte, isNull, desc, sql } from 'drizzle-orm';
 import { db, checkDatabaseConnection } from '../db';
-import { users, userHobbies, userUnlockedTypes, authOtps, bubbles, bubbleHobbies, burstLogs, moderationWarnings, NEUTRAL_AVATAR } from '../db/schema';
+import { users, userHobbies, userUnlockedTypes, authOtps, burstLogs, moderationWarnings, NEUTRAL_AVATAR } from '../db/schema';
 import { hashPassword, verifyPassword } from '../services/authService';
 import { sendOtpEmail } from '../services/emailService';
 import { issueSession, resolveSession, revokeSession, getRequestToken, clearSessionCookie } from '../services/sessionService';
 import { UserProfile, BubbleType } from '../../shared/types';
 import { BREATH_PAUSE_COOLDOWN_MS } from '../../shared/constants';
-import { analyzeTitle, analyzeContent } from '../../shared/moderation';
-import { AvatarSchema, HobbySchema, LanguagesSchema, BubbleColorSchema } from '../services/validation';
 
 export const authRoutes = new Hono();
 
@@ -80,6 +78,7 @@ export async function buildUserProfile(u: typeof users.$inferSelect): Promise<Us
     mixtureVialMl: u.mixtureVialMl,
     lastDewRefillDate: u.lastDewRefillDate || undefined,
     nextBreathPauseAt: nextBreathPauseAt && nextBreathPauseAt > Date.now() ? nextBreathPauseAt : null,
+    profileCompleted: Boolean(u.profileCompletedAt),
     moderationWarningsCount: u.moderationWarningsCount,
     suspendedUntil: u.suspendedUntil,
     moderationWarningsHistory: warningRecords.map((w) => ({
@@ -133,12 +132,13 @@ async function insertStarterBubbleTypes(userId: string) {
   ]);
 }
 
-async function isNicknameTaken(nickname: string): Promise<boolean> {
+/** Nicknames double as login names, so they are unique case-insensitively. */
+export async function isNicknameTaken(nickname: string, excludeUserId?: string): Promise<boolean> {
   const rows = await db
     .select({ id: users.id })
     .from(users)
     .where(sql`lower(${users.nickname}) = ${nickname.toLowerCase()}`);
-  return rows.length > 0;
+  return rows.some((r) => r.id !== excludeUserId);
 }
 
 /** Nicknames double as login IDs, so they must be unique (case-insensitive). */
@@ -463,145 +463,6 @@ authRoutes.post('/otp/verify-login', zValidator('json', VerifyLoginOtpSchema), a
   } catch (error) {
     console.error('Verify login error:', error);
     return c.json({ success: false, error: 'Verification failed.' }, 500);
-  }
-});
-
-// 4. Complete Mindful Onboarding Registration
-const OnboardSchema = z.object({
-  email: z.string().email(),
-  code: z.string().min(4).max(8),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-  nickname: z.string().min(2, 'Name must be at least 2 characters').max(40),
-  dob: z.string().min(1, 'Date of birth is required'),
-  age: z.number().min(1).max(120),
-  pronouns: z.string().default('they/them'),
-  location: z.string().min(2, 'Location is required'),
-  latitude: z.number().optional(),
-  longitude: z.number().optional(),
-  bio: z.string().max(500).default(''),
-  languages: LanguagesSchema.default(['English']),
-  exchangeInterest: z.string().max(200).default(''),
-  hobbies: z.array(HobbySchema).min(3, 'Select at least 3 hobbies').max(8),
-  avatar: AvatarSchema.optional(),
-  firstBubble: z.object({
-    title: z.string().min(1).max(120),
-    content: z.string().min(1).max(2000),
-    bubbleType: z.enum(['thought', 'echo']).default('thought'),
-    bubbleColor: BubbleColorSchema.default('#8D7B68')
-  }).optional()
-});
-
-authRoutes.post('/onboard', zValidator('json', OnboardSchema), async (c) => {
-  const data = c.req.valid('json');
-  const normalizedEmail = data.email.toLowerCase().trim();
-  const nickname = data.nickname.trim();
-
-  if (data.firstBubble) {
-    // The debut bubble follows the same public-airspace rules as any other bubble
-    const titleCheck = analyzeTitle(data.firstBubble.title);
-    const contentCheck = analyzeContent(data.firstBubble.content);
-    if (!titleCheck.isValid || !contentCheck.isClean) {
-      return c.json(
-        {
-          success: false,
-          error: titleCheck.rephraseMessage || contentCheck.rephraseGuidance || 'Bubble does not meet mindful guidelines.'
-        },
-        400
-      );
-    }
-  }
-
-  if (!(await checkDatabaseConnection())) return dbUnavailable(c);
-
-  try {
-    const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, normalizedEmail));
-    if (existing.length > 0) {
-      return c.json({ success: false, error: 'An account with this email is already registered.' }, 409);
-    }
-    if (await isNicknameTaken(nickname)) {
-      return c.json({ success: false, error: 'This name is already taken. Please choose another.' }, 409);
-    }
-
-    if (!(await consumeOtp(normalizedEmail, data.code, 'signup'))) {
-      return c.json({ success: false, error: 'Invalid or expired verification code.' }, 400);
-    }
-
-    const userId = randomId('user');
-    const today = todayStr();
-
-    // User begins at Level 1, 0 XP, 100ml vial - 25ml for first bubble = 75ml
-    const initialVial = data.firstBubble ? 75 : 100;
-    const initialExp = data.firstBubble ? 25 : 0; // Award 25 XP for blowing debut bubble
-
-    await db.insert(users).values({
-      id: userId,
-      email: normalizedEmail,
-      passwordHash: hashPassword(data.password),
-      nickname,
-      dob: data.dob,
-      age: data.age,
-      pronouns: data.pronouns.trim() || 'they/them',
-      location: data.location.trim(),
-      latitude: data.latitude,
-      longitude: data.longitude,
-      bio: data.bio.trim(),
-      languages: data.languages,
-      exchangeInterest: data.exchangeInterest.trim(),
-      avatar: data.avatar ?? NEUTRAL_AVATAR,
-      breathLevel: 1,
-      breathExp: initialExp,
-      dailyBreathEnergy: 100,
-      mixtureVialMl: initialVial,
-      lastDewRefillDate: today,
-      dailyBurstsRemaining: 3,
-      dailyBurstsResetDate: today,
-      lastBubblePublishedAt: data.firstBubble ? Date.now() : null,
-      moderationWarningsCount: 0,
-      suspendedUntil: null
-    });
-
-    const uniqueHobbies = [...new Set(data.hobbies)];
-    await db.insert(userHobbies).values(
-      uniqueHobbies.map((h) => ({ id: `uh_${userId}_${h.replace(/\s+/g, '_')}`, userId, hobby: h }))
-    );
-    await insertStarterBubbleTypes(userId);
-
-    // If first debut bubble was blown during ritual, publish it to airspace
-    let debutBubbleId: string | null = null;
-    if (data.firstBubble) {
-      debutBubbleId = randomId('bubble');
-      await db.insert(bubbles).values({
-        id: debutBubbleId,
-        authorId: userId,
-        title: data.firstBubble.title,
-        content: data.firstBubble.content,
-        bubbleType: data.firstBubble.bubbleType,
-        bubbleColor: data.firstBubble.bubbleColor,
-        breathEffort: 'balanced',
-        mixtureEssence: 'Starter Solution',
-        latitude: data.latitude,
-        longitude: data.longitude,
-        isUserBubble: true,
-        moderationStatus: 'clean',
-        distanceKm: 0
-      });
-
-      await db.insert(bubbleHobbies).values(
-        uniqueHobbies.slice(0, 3).map((h) => ({
-          id: `bh_${debutBubbleId}_${h.replace(/\s+/g, '_')}`,
-          bubbleId: debutBubbleId!,
-          hobby: h
-        }))
-      );
-    }
-
-    return respondWithSession(c, userId, { debutBubbleId });
-  } catch (error) {
-    if (isUniqueViolation(error)) {
-      return c.json({ success: false, error: 'This email or name was just taken. Please choose another.' }, 409);
-    }
-    console.error('Onboard registration error:', error);
-    return c.json({ success: false, error: 'Registration failed. Please try again.' }, 500);
   }
 });
 

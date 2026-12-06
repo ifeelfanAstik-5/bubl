@@ -214,48 +214,26 @@ class ApiClient {
     }
   }
 
-  async onboard(payload: {
-    email: string;
-    code: string;
-    password: string;
+  /** Saves the profile a new account chooses after signing up (name, city, avatar, hobbies, bubble types). */
+  async setupProfile(payload: {
     nickname: string;
     dob: string;
-    age: number;
     pronouns: string;
     location: string;
-    latitude?: number;
-    longitude?: number;
+    latitude: number;
+    longitude: number;
     bio: string;
     languages: string[];
     exchangeInterest: string;
     hobbies: string[];
     avatar: AvatarConfig;
-    firstBubble?: {
-      title: string;
-      content: string;
-      bubbleType: string;
-      bubbleColor: string;
-    };
-  }): Promise<{ success: boolean; data?: { token: string; user: UserProfile; debutBubbleId?: string }; error?: string }> {
-    try {
-      const res = await fetch(`${API_BASE}/auth/onboard`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        credentials: 'include'
-      });
-      const json = await res.json();
-      if (json.success && json.data?.token) {
-        this.setToken(json.data.token);
-        if (json.data.user) {
-          this.saveCachedUser(json.data.user);
-        }
-      }
-      return json;
-    } catch (e: any) {
-      return { success: false, error: e.message || 'Registration error' };
-    }
+    unlockedBubbleTypes: string[];
+  }): Promise<{ success: boolean; data?: UserProfile; error?: string }> {
+    const { body } = await this.call('/me/setup', { method: 'POST', body: JSON.stringify(payload) });
+    if (body?.success && body.data) this.saveCachedUser(body.data);
+    return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
   }
+
 
   async logout(): Promise<boolean> {
     await this.request('/auth/logout', { method: 'POST' });
@@ -291,12 +269,12 @@ class ApiClient {
     }
   }
 
-  async updateProfile(updated: Partial<UserProfile>): Promise<boolean> {
-    const res = await this.request('/me', {
-      method: 'PATCH',
-      body: JSON.stringify(updated)
-    });
-    return res !== null;
+  async updateProfile(
+    updated: Partial<UserProfile>
+  ): Promise<{ success: boolean; data?: UserProfile; error?: string }> {
+    const { body } = await this.call('/me', { method: 'PATCH', body: JSON.stringify(updated) });
+    if (body?.success && body.data) this.saveCachedUser(body.data);
+    return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
   }
 
   async updateAvatar(avatar: AvatarConfig): Promise<boolean> {

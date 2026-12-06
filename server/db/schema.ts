@@ -50,6 +50,8 @@ export const users = pgTable('users', {
   moderationWarningsCount: integer('moderation_warnings_count').notNull().default(0),
   suspendedUntil: bigint('suspended_until', { mode: 'number' }),
   lastBreathPauseAt: bigint('last_breath_pause_at', { mode: 'number' }),
+  // Set once the person has chosen their own name, city, avatar, hobbies and bubble types
+  profileCompletedAt: timestamp('profile_completed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
 });

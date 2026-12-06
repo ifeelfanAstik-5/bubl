@@ -18,7 +18,7 @@ import {
   breathLevelFor
 } from '../../shared/constants';
 import { BubblePost, ModerationWarningRecord } from '../../shared/types';
-import { isSuspended, loadUser, todayStr, type UserRow } from '../services/userState';
+import { isSuspended, loadUser, needsProfileSetup, PROFILE_SETUP_REQUIRED, todayStr, type UserRow } from '../services/userState';
 import { BubbleTypeSchema, BubbleColorSchema, HobbySchema } from '../services/validation';
 import { calculateGeodesicDistanceKm } from '../services/weatherService';
 
@@ -151,6 +151,9 @@ bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
         { success: false, error: 'Account suspended: you cannot burst community bubbles during your suspension.' },
         403
       );
+    }
+    if (needsProfileSetup(u)) {
+      return c.json({ success: false, error: PROFILE_SETUP_REQUIRED }, 403);
     }
 
     const [bubble] = await db.select().from(bubbles).where(eq(bubbles.id, bubbleId));
@@ -289,6 +292,9 @@ bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
     }
     if (isSuspended(u)) {
       return c.json({ success: false, error: 'Account suspended.' }, 403);
+    }
+    if (needsProfileSetup(u)) {
+      return c.json({ success: false, error: PROFILE_SETUP_REQUIRED }, 403);
     }
 
     const unlocked = await db

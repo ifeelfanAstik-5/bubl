@@ -19,6 +19,7 @@ import { CreateBubbleModal } from './components/CreateBubbleModal';
 import { BurstBubbleModal } from './components/BurstBubbleModal';
 import { AvatarEditorModal } from './components/AvatarEditorModal';
 import { ProfileModal } from './components/ProfileModal';
+import { ProfileSetup } from './components/onboarding/ProfileSetup';
 import { ModerationWarningModal } from './components/ModerationWarningModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { MixtureVialWidget } from './components/MixtureVialWidget';
@@ -637,6 +638,22 @@ export default function App() {
     );
   }
 
+  // 3. New accounts choose their own name, city, avatar, hobbies and bubble types before entering
+  if (currentUser.profileCompleted === false) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2]">
+        <ProfileSetup
+          user={currentUser}
+          onComplete={(user) => {
+            setCurrentUser(user);
+            loadServerData(user);
+          }}
+          onLogout={handleLogout}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#FAF8F5] via-[#F6F2EC] to-[#F1EAE2] text-[#2F2A26] flex flex-col font-sans selection:bg-amber-100 relative overflow-x-hidden">
       {/* Ambient background drifting bubbles */}
@@ -980,9 +997,14 @@ export default function App() {
         user={currentUser}
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
-        onSave={(updated) => {
-          setCurrentUser((prev) => (prev ? { ...prev, ...updated } : null));
-          apiClient.updateProfile(updated);
+        onSave={async (updated) => {
+          const res = await apiClient.updateProfile(updated);
+          if (res.success && res.data) {
+            setCurrentUser(res.data);
+            setNotificationToast('Profile saved.');
+            return null;
+          }
+          return res.error || 'Your profile could not be saved. Please try again.';
         }}
         onOpenAvatarEditor={() => {
           setIsProfileModalOpen(false);

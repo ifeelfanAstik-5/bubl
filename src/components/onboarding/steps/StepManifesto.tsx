@@ -51,7 +51,7 @@ export const StepManifesto: React.FC<StepManifestoProps> = ({ onAgree }) => {
             <span>The Soap Mixture Vial (100ml)</span>
           </div>
           <p className="text-xs text-stone-600 leading-relaxed">
-            Blowing a bubble requires 25ml of solution. Refilled by morning dew (+30ml), mindful breath pauses (+15ml), and thoughtful letters.
+            Blowing a bubble requires 25ml of solution. Refilled by morning dew (+30ml daily), a mindful breath pause (+15ml, once every 6 hours), and replying to a pen pal's letter (+10ml).
           </p>
         </div>
 
@@ -61,7 +61,7 @@ export const StepManifesto: React.FC<StepManifestoProps> = ({ onAgree }) => {
             <span>Intentional Quotas</span>
           </div>
           <p className="text-xs text-stone-600 leading-relaxed">
-            1 Bubble released per week. Burst and explore at most 3 of 5 daily drifting bubbles. Maximum 50 deep pen pal connections.
+            1 Bubble released per week. Burst and explore at most 3 of 5 daily drifting bubbles. Pen pals form only by replying to a bubble you burst, up to 50 connections. Profiles and bubbles are kept free of dating talk.
           </p>
         </div>
       </div>

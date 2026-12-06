@@ -4,7 +4,7 @@ import { zValidator } from '@hono/zod-validator';
 import { db } from '../db';
 import { users, userHobbies, userUnlockedTypes } from '../db/schema';
 import { eq } from 'drizzle-orm';
-import { getUserIdFromRequest, buildUserProfile } from './auth';
+import { getUserIdFromRequest, buildUserProfile, isNicknameTaken } from './auth';
 import {
   BREATH_PAUSE_COOLDOWN_MS,
   BREATH_PAUSE_ML,
@@ -17,7 +17,13 @@ import {
   AvatarSchema,
   HobbySchema,
   LanguagesSchema,
-  STARTER_BUBBLE_TYPES
+  NicknameSchema,
+  DobSchema,
+  CoordinatesSchema,
+  StarterTypesSchema,
+  STARTER_BUBBLE_TYPES,
+  ageFromDob,
+  profileTextProblem
 } from '../services/validation';
 
 export const userRoutes = new Hono();
@@ -96,24 +102,110 @@ userRoutes.post('/breathe', async (c) => {
   }
 });
 
-// Update Profile Schema
-const UpdateProfileSchema = z.object({
-  nickname: z.string().trim().min(1).max(40).optional(),
-  dob: z.string().trim().max(20).optional(),
-  age: z.number().int().min(1).max(120).optional(),
-  pronouns: z.string().trim().max(30).optional(),
-  location: z.string().trim().max(60).optional(),
-  bio: z.string().max(500).optional(),
-  languages: LanguagesSchema.optional(),
-  exchangeInterest: z.string().trim().max(120).optional(),
-  hobbies: z.array(HobbySchema).max(8).optional(),
-  // Only the starter choices can be picked in the profile; other types are earned
-  unlockedBubbleTypes: z
-    .array(z.string().refine((t) => STARTER_BUBBLE_TYPES.includes(t), 'Only starter bubble types can be chosen'))
-    .min(1)
-    .max(2)
-    .optional()
+/** Replaces the person's starter bubble-type picks, keeping any non-starter types they have earned. */
+async function setStarterTypes(userId: string, starters: string[]) {
+  const existing = await db.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
+  const earned = existing.map((t) => t.bubbleType).filter((t) => !STARTER_BUBBLE_TYPES.includes(t));
+  const next = [...new Set([...starters, ...earned])];
+  await db.delete(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
+  await db.insert(userUnlockedTypes).values(next.map((t) => ({ id: `ut_${userId}_${t}`, userId, bubbleType: t })));
+}
+
+async function setHobbies(userId: string, hobbies: string[]) {
+  const unique = [...new Set(hobbies)];
+  await db.delete(userHobbies).where(eq(userHobbies.userId, userId));
+  if (unique.length > 0) {
+    await db.insert(userHobbies).values(
+      unique.map((h) => ({ id: `uh_${userId}_${h.replace(/\s+/g, '_')}`, userId, hobby: h }))
+    );
+  }
+}
+
+// Profile setup: every new account chooses its own identity before entering the airspace
+const SetupSchema = z.object({
+  nickname: NicknameSchema,
+  dob: DobSchema,
+  pronouns: z.string().trim().min(1).max(30),
+  location: z.string().trim().min(2).max(80),
+  ...CoordinatesSchema,
+  bio: z.string().trim().min(1, 'Please write a short about section').max(500),
+  languages: LanguagesSchema,
+  exchangeInterest: z.string().trim().max(120).default(''),
+  hobbies: z.array(HobbySchema).min(3, 'Choose at least 3 hobbies').max(8),
+  avatar: AvatarSchema,
+  unlockedBubbleTypes: StarterTypesSchema
 });
+
+// POST /api/me/setup
+userRoutes.post('/me/setup', zValidator('json', SetupSchema), async (c) => {
+  const userId = await getUserIdFromRequest(c);
+  if (!userId) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  const data = c.req.valid('json');
+
+  const textProblem = profileTextProblem({ name: data.nickname, 'about section': data.bio, 'exchange interests': data.exchangeInterest });
+  if (textProblem) {
+    return c.json({ success: false, error: textProblem }, 400);
+  }
+
+  try {
+    if (await isNicknameTaken(data.nickname, userId)) {
+      return c.json({ success: false, error: 'This name is already taken. Please choose another.' }, 409);
+    }
+
+    await db
+      .update(users)
+      .set({
+        nickname: data.nickname,
+        dob: data.dob,
+        age: ageFromDob(data.dob)!,
+        pronouns: data.pronouns,
+        location: data.location,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        bio: data.bio,
+        languages: data.languages,
+        exchangeInterest: data.exchangeInterest,
+        avatar: data.avatar,
+        profileCompletedAt: new Date(),
+        updatedAt: new Date()
+      })
+      .where(eq(users.id, userId));
+    await setHobbies(userId, data.hobbies);
+    await setStarterTypes(userId, data.unlockedBubbleTypes);
+
+    const u = await loadUser(userId);
+    return c.json({ success: true, data: await buildUserProfile(u!) });
+  } catch (error) {
+    if ((error as { code?: string })?.code === '23505') {
+      return c.json({ success: false, error: 'This name was just taken. Please choose another.' }, 409);
+    }
+    console.error(error);
+    return c.json({ success: false, error: 'Failed to save your profile.' }, 500);
+  }
+});
+
+// Update Profile Schema (every field chosen during setup stays editable)
+const UpdateProfileSchema = z
+  .object({
+    nickname: NicknameSchema.optional(),
+    dob: DobSchema.optional(),
+    pronouns: z.string().trim().min(1).max(30).optional(),
+    location: z.string().trim().min(2).max(80).optional(),
+    latitude: CoordinatesSchema.latitude.optional(),
+    longitude: CoordinatesSchema.longitude.optional(),
+    bio: z.string().max(500).optional(),
+    languages: LanguagesSchema.optional(),
+    exchangeInterest: z.string().trim().max(120).optional(),
+    hobbies: z.array(HobbySchema).min(3, 'Choose at least 3 hobbies').max(8).optional(),
+    // Only the starter choices can be picked in the profile; other types are earned
+    unlockedBubbleTypes: StarterTypesSchema.optional()
+  })
+  .refine(
+    (d) => (d.latitude === undefined) === (d.longitude === undefined) && (d.latitude === undefined || d.location !== undefined),
+    'A new city needs its coordinates'
+  );
 
 // PATCH /api/me
 userRoutes.patch('/me', zValidator('json', UpdateProfileSchema), async (c) => {
@@ -123,39 +215,39 @@ userRoutes.patch('/me', zValidator('json', UpdateProfileSchema), async (c) => {
   }
   const data = c.req.valid('json');
 
+  const textProblem = profileTextProblem({ name: data.nickname, 'about section': data.bio, 'exchange interests': data.exchangeInterest });
+  if (textProblem) {
+    return c.json({ success: false, error: textProblem }, 400);
+  }
+
   try {
+    if (data.nickname && (await isNicknameTaken(data.nickname, userId))) {
+      return c.json({ success: false, error: 'This name is already taken. Please choose another.' }, 409);
+    }
+
     const updatePayload: Record<string, unknown> = { updatedAt: new Date() };
     if (data.nickname) updatePayload.nickname = data.nickname;
-    if (data.dob) updatePayload.dob = data.dob;
-    if (data.age) updatePayload.age = data.age;
+    if (data.dob) {
+      updatePayload.dob = data.dob;
+      updatePayload.age = ageFromDob(data.dob);
+    }
     if (data.pronouns) updatePayload.pronouns = data.pronouns;
-    if (data.location) updatePayload.location = data.location;
+    if (data.location) {
+      updatePayload.location = data.location;
+      // A city typed without coordinates would make letter distances wrong, so it clears them
+      updatePayload.latitude = data.latitude ?? null;
+      updatePayload.longitude = data.longitude ?? null;
+    }
     if (data.bio !== undefined) updatePayload.bio = data.bio.trim();
     if (data.languages) updatePayload.languages = data.languages;
-    if (data.exchangeInterest) updatePayload.exchangeInterest = data.exchangeInterest;
+    if (data.exchangeInterest !== undefined) updatePayload.exchangeInterest = data.exchangeInterest;
 
     await db.update(users).set(updatePayload).where(eq(users.id, userId));
+    if (data.hobbies) await setHobbies(userId, data.hobbies);
+    if (data.unlockedBubbleTypes) await setStarterTypes(userId, data.unlockedBubbleTypes);
 
-    if (data.hobbies) {
-      const uniqueHobbies = [...new Set(data.hobbies)];
-      await db.delete(userHobbies).where(eq(userHobbies.userId, userId));
-      if (uniqueHobbies.length > 0) {
-        await db.insert(userHobbies).values(
-          uniqueHobbies.map((h) => ({ id: `uh_${userId}_${h.replace(/\s+/g, '_')}`, userId, hobby: h }))
-        );
-      }
-    }
-
-    if (data.unlockedBubbleTypes) {
-      // Replace only the starter picks; earned (non-starter) types are kept
-      const existing = await db.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
-      const earned = existing.map((t) => t.bubbleType).filter((t) => !STARTER_BUBBLE_TYPES.includes(t));
-      const next = [...new Set([...data.unlockedBubbleTypes, ...earned])];
-      await db.delete(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
-      await db.insert(userUnlockedTypes).values(next.map((t) => ({ id: `ut_${userId}_${t}`, userId, bubbleType: t })));
-    }
-
-    return c.json({ success: true, message: 'Soul profile updated successfully.' });
+    const u = await loadUser(userId);
+    return c.json({ success: true, message: 'Soul profile updated successfully.', data: await buildUserProfile(u!) });
   } catch (error) {
     console.error(error);
     return c.json({ success: false, error: 'Failed to update profile.' }, 500);

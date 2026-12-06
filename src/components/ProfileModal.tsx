@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { UserProfile, BubbleType } from '../types';
 import { ALL_HOBBIES, BUBBLE_TYPES, HOBBY_CATEGORIES, HOBBY_ICONS } from '../data/mockData';
 import { Avatar2D } from './Avatar2D';
+import { CitySearch } from './onboarding/CitySearch';
 import {
   X,
   Sparkles,
@@ -24,10 +25,21 @@ interface ProfileModalProps {
   user: UserProfile;
   isOpen: boolean;
   onClose: () => void;
-  onSave: (updated: Partial<UserProfile>) => void;
+  /** Saves on the server; resolves to an error message, or null on success. */
+  onSave: (updated: Partial<UserProfile>) => Promise<string | null>;
   onOpenAvatarEditor: () => void;
   onLogout?: () => void;
 }
+
+// The preset exchange focuses; a custom one written during setup is kept as an extra option
+const EXCHANGE_OPTIONS = [
+  'Literature & Philosophy Discussions',
+  'Cultural Observations & Local Daily Life',
+  'Creative Crafts & Analog Hobbies',
+  'Quiet Astronomy & Nature Thoughts',
+  'Acoustic Soundscapes & Cinema Studies',
+  'Mindful Perspectives & Life Rituals'
+];
 
 export const ProfileModal: React.FC<ProfileModalProps> = ({
   user,
@@ -40,9 +52,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [activeTab, setActiveTab] = useState<'identity' | 'breath' | 'passions'>('identity');
   const [hobbyCategoryFilter, setHobbyCategoryFilter] = useState<string>('all');
   const [nickname, setNickname] = useState(user.nickname);
-  const [age, setAge] = useState(user.age);
+  const [dob, setDob] = useState(user.dob || '');
   const [pronouns, setPronouns] = useState(user.pronouns);
   const [location, setLocation] = useState(user.location);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(
+    user.latitude !== undefined && user.longitude !== undefined
+      ? { latitude: user.latitude, longitude: user.longitude }
+      : null
+  );
+  const [languagesText, setLanguagesText] = useState((user.languages || ['English']).join(', '));
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [bio, setBio] = useState(user.bio);
   const [exchangeInterest, setExchangeInterest] = useState(
     user.exchangeInterest || ''
@@ -83,17 +103,47 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const nextLevelExp = user.breathLevel === 1 ? 20 : user.breathLevel === 2 ? 50 : 100;
   const expPercentage = Math.min(100, Math.round((user.breathExp / nextLevelExp) * 100));
 
-  const handleSave = () => {
-    onSave({
+  const handleSave = async () => {
+    setSaveError(null);
+    const languages = languagesText
+      .split(',')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (selectedHobbies.length < 3) {
+      setSaveError('Please keep at least 3 hobbies so pen pals can find shared interests.');
+      setActiveTab('passions');
+      return;
+    }
+    if (languages.length === 0) {
+      setSaveError('Please list at least one language you write letters in.');
+      setActiveTab('identity');
+      return;
+    }
+
+    const updated: Partial<UserProfile> = {
       nickname: nickname.trim() || user.nickname,
-      age: Number(age) || user.age,
       pronouns: pronouns.trim() || user.pronouns,
-      location: location.trim() || user.location,
       bio: bio.trim(),
+      languages,
       exchangeInterest: exchangeInterest.trim(),
       hobbies: selectedHobbies,
       unlockedBubbleTypes: unlockedTypes
-    });
+    };
+    if (dob && dob !== user.dob) updated.dob = dob;
+    // A new city is only sent once it was picked from the search, so its coordinates are real
+    if (coords && location !== user.location) {
+      updated.location = location;
+      updated.latitude = coords.latitude;
+      updated.longitude = coords.longitude;
+    }
+
+    setIsSaving(true);
+    const error = await onSave(updated);
+    setIsSaving(false);
+    if (error) {
+      setSaveError(error);
+      return;
+    }
     onClose();
   };
 
@@ -241,14 +291,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
                 <div>
                   <label className="text-xs font-medium text-stone-700 block mb-1">
-                    Age
+                    Date of Birth <span className="text-stone-400 font-normal">(others see only your age)</span>
                   </label>
                   <input
-                    type="number"
-                    min={18}
-                    max={100}
-                    value={age}
-                    onChange={(e) => setAge(Number(e.target.value))}
+                    type="date"
+                    max={new Date().toISOString().split('T')[0]}
+                    value={dob}
+                    onChange={(e) => setDob(e.target.value)}
                     className="w-full px-3.5 py-2.5 text-sm bg-white border border-stone-200/90 rounded-xl focus:outline-none focus:ring-1 focus:ring-stone-900 shadow-2xs"
                   />
                 </div>
@@ -270,12 +319,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <label className="text-xs font-medium text-stone-700 block mb-1">
                     City / Country / Region
                   </label>
+                  <CitySearch
+                    value={location}
+                    hasCoordinates={coords !== null}
+                    onSelect={(label, latitude, longitude) => {
+                      setLocation(label);
+                      setCoords({ latitude, longitude });
+                    }}
+                    inputClassName="w-full pl-10 pr-9 py-2.5 text-sm bg-white border border-stone-200/90 rounded-xl focus:outline-none focus:ring-1 focus:ring-stone-900 shadow-2xs"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-medium text-stone-700 block mb-1">
+                    Languages for Letter Exchange <span className="text-stone-400 font-normal">(comma-separated)</span>
+                  </label>
                   <input
                     type="text"
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
+                    value={languagesText}
+                    onChange={(e) => setLanguagesText(e.target.value)}
                     className="w-full px-3.5 py-2.5 text-sm bg-white border border-stone-200/90 rounded-xl focus:outline-none focus:ring-1 focus:ring-stone-900 shadow-2xs"
-                    placeholder="e.g. Kyoto, Japan · Bristol, UK"
+                    placeholder="e.g. English, Hindi"
                   />
                 </div>
               </div>
@@ -417,6 +481,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   onChange={(e) => setExchangeInterest(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs bg-white border border-stone-200/90 rounded-xl focus:outline-none focus:ring-1 focus:ring-stone-900 shadow-2xs font-serif-letter"
                 >
+                  {exchangeInterest && !EXCHANGE_OPTIONS.includes(exchangeInterest) && (
+                    <option value={exchangeInterest}>{exchangeInterest}</option>
+                  )}
                   <option value="Literature & Philosophy Discussions">
                     Literature & Philosophy Discussions (Classic texts, ideas, existential thoughts)
                   </option>
@@ -614,6 +681,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
 
           <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+            {saveError && <span className="text-[11px] text-rose-600 max-w-xs">{saveError}</span>}
             <button
               onClick={onClose}
               className="px-4 py-2 text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-200/60 rounded-xl transition-colors"
@@ -622,9 +690,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </button>
             <button
               onClick={handleSave}
-              className="px-6 py-2 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-xl transition-all shadow-md hover:shadow-lg flex items-center gap-1.5"
+              disabled={isSaving}
+              className="disabled:opacity-60 px-6 py-2 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-xl transition-all shadow-md hover:shadow-lg flex items-center gap-1.5"
             >
-              <span>Save Soul Profile</span>
+              <span>{isSaving ? 'Saving...' : 'Save Soul Profile'}</span>
               <span>🫧</span>
             </button>
           </div>
