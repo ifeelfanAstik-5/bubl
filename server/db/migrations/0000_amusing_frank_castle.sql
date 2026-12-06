@@ -39,6 +39,7 @@ CREATE TABLE "burst_logs" (
 	"id" text PRIMARY KEY NOT NULL,
 	"user_id" text NOT NULL,
 	"bubble_id" text NOT NULL,
+	"author_id" text NOT NULL,
 	"burst_date" text NOT NULL,
 	"burst_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -47,9 +48,10 @@ CREATE TABLE "connections" (
 	"id" text PRIMARY KEY NOT NULL,
 	"user_a_id" text NOT NULL,
 	"user_b_id" text NOT NULL,
-	"status" text DEFAULT 'active' NOT NULL,
+	"removed_by_a_at" bigint,
+	"removed_by_b_at" bigint,
 	"distance_km" integer DEFAULT 5000 NOT NULL,
-	"media_handshake" jsonb DEFAULT '{"requestedByMe":false,"requestedByThem":false,"approvedByMe":false,"approvedByThem":false}'::jsonb NOT NULL,
+	"media_handshake" jsonb DEFAULT '{"aRequested":false,"aApproved":false,"bRequested":false,"bApproved":false}'::jsonb NOT NULL,
 	"last_message_snippet" text DEFAULT '',
 	"last_message_time" bigint DEFAULT 0,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -129,6 +131,7 @@ CREATE TABLE "users" (
 	"last_bubble_published_at" bigint,
 	"moderation_warnings_count" integer DEFAULT 0 NOT NULL,
 	"suspended_until" bigint,
+	"last_breath_pause_at" bigint,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "users_email_unique" UNIQUE("email"),
@@ -139,6 +142,7 @@ ALTER TABLE "bubble_hobbies" ADD CONSTRAINT "bubble_hobbies_bubble_id_bubbles_id
 ALTER TABLE "bubbles" ADD CONSTRAINT "bubbles_author_id_users_id_fk" FOREIGN KEY ("author_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "burst_logs" ADD CONSTRAINT "burst_logs_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "burst_logs" ADD CONSTRAINT "burst_logs_bubble_id_bubbles_id_fk" FOREIGN KEY ("bubble_id") REFERENCES "public"."bubbles"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "burst_logs" ADD CONSTRAINT "burst_logs_author_id_users_id_fk" FOREIGN KEY ("author_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "connections" ADD CONSTRAINT "connections_user_a_id_users_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "connections" ADD CONSTRAINT "connections_user_b_id_users_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_connection_id_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."connections"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -147,4 +151,6 @@ ALTER TABLE "messages" ADD CONSTRAINT "messages_recipient_id_users_id_fk" FOREIG
 ALTER TABLE "moderation_warnings" ADD CONSTRAINT "moderation_warnings_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_hobbies" ADD CONSTRAINT "user_hobbies_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "user_unlocked_types" ADD CONSTRAINT "user_unlocked_types_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "user_unlocked_types" ADD CONSTRAINT "user_unlocked_types_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "burst_logs_user_bubble_day_idx" ON "burst_logs" USING btree ("user_id","bubble_id","burst_date");--> statement-breakpoint
+CREATE UNIQUE INDEX "connections_pair_idx" ON "connections" USING btree ("user_a_id","user_b_id");

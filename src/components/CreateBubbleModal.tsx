@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BubblePost, UserProfile, BubbleType } from '../types';
-import { ALL_HOBBIES, BUBBLE_PALETTES, BUBBLE_TYPES, SENSITIVE_ANTI_DATING_KEYWORDS, HOBBY_ICONS } from '../data/mockData';
+import { ALL_HOBBIES, BUBBLE_PALETTES, BUBBLE_TYPES, HOBBY_ICONS } from '../data/mockData';
 import {
   analyzeTitle,
   cleanseTitle,

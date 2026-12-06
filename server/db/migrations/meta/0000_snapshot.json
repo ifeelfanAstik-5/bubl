@@ -1,5 +1,5 @@
 {
-  "id": "b8e58f73-cf12-4b37-aa94-a4a5c6ae53c2",
+  "id": "4326e1d4-7e3c-4e36-81a3-ac34fe40b6f1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -271,6 +271,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "author_id": {
+          "name": "author_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "burst_date": {
           "name": "burst_date",
           "type": "text",
@@ -285,7 +291,35 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "burst_logs_user_bubble_day_idx": {
+          "name": "burst_logs_user_bubble_day_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "bubble_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "burst_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "burst_logs_user_id_users_id_fk": {
           "name": "burst_logs_user_id_users_id_fk",
@@ -306,6 +340,19 @@
           "tableTo": "bubbles",
           "columnsFrom": [
             "bubble_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "burst_logs_author_id_users_id_fk": {
+          "name": "burst_logs_author_id_users_id_fk",
+          "tableFrom": "burst_logs",
+          "tableTo": "users",
+          "columnsFrom": [
+            "author_id"
           ],
           "columnsTo": [
             "id"
@@ -342,12 +389,17 @@
           "primaryKey": false,
           "notNull": true
         },
-        "status": {
-          "name": "status",
-          "type": "text",
+        "removed_by_a_at": {
+          "name": "removed_by_a_at",
+          "type": "bigint",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'active'"
+          "notNull": false
+        },
+        "removed_by_b_at": {
+          "name": "removed_by_b_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         },
         "distance_km": {
           "name": "distance_km",
@@ -361,7 +413,7 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{\"requestedByMe\":false,\"requestedByThem\":false,\"approvedByMe\":false,\"approvedByThem\":false}'::jsonb"
+          "default": "'{\"aRequested\":false,\"aApproved\":false,\"bRequested\":false,\"bApproved\":false}'::jsonb"
         },
         "last_message_snippet": {
           "name": "last_message_snippet",
@@ -385,7 +437,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "connections_pair_idx": {
+          "name": "connections_pair_idx",
+          "columns": [
+            {
+              "expression": "user_a_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_b_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "connections_user_a_id_users_id_fk": {
           "name": "connections_user_a_id_users_id_fk",
@@ -951,6 +1025,12 @@
         },
         "suspended_until": {
           "name": "suspended_until",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_breath_pause_at": {
+          "name": "last_breath_pause_at",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false

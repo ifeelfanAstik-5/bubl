@@ -6,6 +6,22 @@ export const DAILY_ATMOSPHERE_BUBBLES = 5;
 export const TITLE_MAX_WORDS = 10;
 export const WEEKLY_PUBLISH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SUSPENSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_WARNINGS_BEFORE_SUSPENSION = 3;
+
+// Soap Mixture Vial economy: rewards are scarce so they keep their meaning
+export const VIAL_MAX_ML = 100;
+export const BUBBLE_COST_ML = 25;
+export const DAILY_DEW_ML = 30;
+export const BREATH_PAUSE_ML = 15;
+export const BREATH_PAUSE_XP = 10;
+export const BREATH_PAUSE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+export const LETTER_REPLY_ML = 10;
+export const LETTER_REPLY_XP = { gentle: 15, balanced: 10, deep: 20 } as const;
+export const BURST_XP = 10;
+export const PUBLISH_XP = 25;
+
+/** Breath level thresholds shared by client and server. */
+export const breathLevelFor = (exp: number) => (exp >= 50 ? 3 : exp >= 20 ? 2 : 1);
 
 export const ALL_HOBBIES = [
   'Literature',
@@ -168,46 +184,3 @@ export const BUBBLE_PALETTES = [
   { id: 'lavender', name: 'Dusk Violet', tint: '#F5F0F7', border: '#D9C8DF', badge: '#825B96' }
 ];
 
-export const SENSITIVE_ANTI_DATING_KEYWORDS = [
-  'dating',
-  'date me',
-  'hookup',
-  'hook up',
-  'single guy',
-  'single girl',
-  'single female',
-  'single male',
-  'seeking boyfriend',
-  'seeking girlfriend',
-  'looking for love',
-  'looking for romance',
-  'looking for soulmate',
-  'looking for a partner',
-  'cuddle',
-  'kiss',
-  'sexy',
-  'hot girl',
-  'hot guy',
-  'babe',
-  'bae',
-  'sugar daddy',
-  'sugar mommy',
-  'marry me',
-  'horny',
-  'attractive',
-  'lonely man',
-  'lonely woman',
-  'need a companion',
-  'desperate',
-  'flirt',
-  'flirting',
-  'swipe right',
-  'swipe left',
-  'hit me up',
-  'dm me',
-  'hate',
-  'ugly',
-  'stupid',
-  'idiot',
-  'kill'
-];
