@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { db } from '../db';
 import { connections, users, userHobbies, messages } from '../db/schema';
-import { eq, or, and, gt } from 'drizzle-orm';
+import { eq, or, and, gt, lte, desc } from 'drizzle-orm';
 import { getUserIdFromRequest } from './auth';
 import { MAX_ORBITS } from '../../shared/constants';
 import { Friend } from '../../shared/types';
@@ -47,10 +47,29 @@ orbitRoutes.get('/', async (c) => {
       const inTransit = await db
         .select({ id: messages.id, sentAt: messages.sentAt })
         .from(messages)
-        .where(
-          and(eq(messages.connectionId, conn.id), eq(messages.recipientId, userId), gt(messages.arrivalAt, now))
-        );
+        .where(and(eq(messages.connectionId, conn.id), eq(messages.recipientId, userId), gt(messages.arrivalAt, now)));
       const inTransitCount = inTransit.filter((m) => !myRemovedAt || m.sentAt <= myRemovedAt).length;
+
+      // The preview shows the newest letter I can actually read: my own, or one that has reached me.
+      const [latest] = await db
+        .select({
+          body: messages.body,
+          sentAt: messages.sentAt,
+          arrivalAt: messages.arrivalAt,
+          senderId: messages.senderId
+        })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.connectionId, conn.id),
+            or(
+              eq(messages.senderId, userId),
+              and(lte(messages.arrivalAt, now), myRemovedAt ? lte(messages.sentAt, myRemovedAt) : undefined)
+            )
+          )
+        )
+        .orderBy(desc(messages.sentAt))
+        .limit(1);
 
       const view = viewOf(conn, userId);
       friendsList.push({
@@ -67,8 +86,12 @@ orbitRoutes.get('/', async (c) => {
         status: view.status,
         distanceKm: conn.distanceKm,
         mediaHandshake: view.mediaHandshake,
-        lastMessageSnippet: conn.lastMessageSnippet || '',
-        lastMessageTime: conn.lastMessageTime || conn.createdAt.getTime(),
+        lastMessageSnippet: latest ? latest.body.substring(0, 80) : '',
+        lastMessageTime: latest
+          ? latest.senderId === userId
+            ? latest.sentAt
+            : latest.arrivalAt
+          : conn.createdAt.getTime(),
         inTransitCount,
         unreadCount: 0
       });

@@ -29,7 +29,8 @@ interface FriendsSidebarProps {
   onOpenProfile: () => void;
   onOpenAvatarEditor: () => void;
   onOpenCreateBubble: () => void;
-  onAccelerateWinds: () => void;
+  /** Dev builds only: delivers letters in flight immediately. */
+  onAccelerateWinds?: () => void;
   isSuspended: boolean;
   isMobileDrawerOpen?: boolean;
   onCloseMobileDrawer?: () => void;
@@ -350,7 +351,7 @@ export const FriendsSidebar: React.FC<FriendsSidebarProps> = ({
                   {hasInTransit ? (
                     <div className="mt-1 flex items-center gap-1.5 text-[10px] text-teal-800 bg-teal-50 px-2 py-0.5 rounded-full font-mono border border-teal-200/60 inline-flex">
                       <Wind className="w-3 h-3 text-teal-600 animate-spin" />
-                      <span>Bubble drifting (~12m)</span>
+                      <span>{(friend.inTransitCount ?? 0) > 1 ? `${friend.inTransitCount} bubbles drifting` : 'Bubble drifting'}</span>
                     </div>
                   ) : (
                     <p className="mt-0.5 text-xs text-stone-500 font-serif-letter line-clamp-1">
@@ -441,14 +442,18 @@ export const FriendsSidebar: React.FC<FriendsSidebarProps> = ({
       {/* 4. FOOTER UTILITIES (Compact & Stable) */}
       <div className="p-2.5 sm:p-3 border-t border-stone-200/60 bg-white/70 backdrop-blur-md relative z-10 shrink-0 space-y-1.5">
         <div className="flex items-center justify-between text-[11px]">
-          <button
-            onClick={onAccelerateWinds}
-            title="Accelerate delivery for testing"
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-teal-800 hover:bg-teal-50 transition-colors font-mono text-[10px]"
-          >
-            <FastForward className="w-3 h-3 text-teal-600" />
-            <span>Accelerate Winds</span>
-          </button>
+          {onAccelerateWinds ? (
+            <button
+              onClick={onAccelerateWinds}
+              title="Accelerate delivery for testing"
+              className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-teal-800 hover:bg-teal-50 transition-colors font-mono text-[10px]"
+            >
+              <FastForward className="w-3 h-3 text-teal-600" />
+              <span>Accelerate Winds</span>
+            </button>
+          ) : (
+            <span />
+          )}
 
           {currentUser.moderationWarningsCount > 0 ? (
             <div

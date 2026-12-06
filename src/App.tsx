@@ -107,6 +107,37 @@ export default function App() {
       });
   }, []);
 
+  // Keep the offline cache in step with what the server last told us
+  useEffect(() => {
+    if (currentUser) apiClient.saveCachedUser(currentUser);
+  }, [currentUser]);
+
+  const refreshOrbits = () =>
+    apiClient.getOrbits().then((list) => {
+      if (list) setFriends(list);
+    });
+
+  const refreshThread = (friendId: string) =>
+    apiClient.getMessages(friendId).then((list) => {
+      if (list) setDirectMessages((prev) => ({ ...prev, [friendId]: list }));
+    });
+
+  // Pen pals refresh every minute, so arriving letters and new pen pals show up without a reload
+  const currentUserId = currentUser?.id;
+  useEffect(() => {
+    if (!currentUserId) return;
+    const timer = setInterval(refreshOrbits, 60_000);
+    return () => clearInterval(timer);
+  }, [currentUserId]);
+
+  // The open thread loads from the server and refreshes every 30 seconds
+  useEffect(() => {
+    if (!selectedFriendId) return;
+    refreshThread(selectedFriendId);
+    const timer = setInterval(() => refreshThread(selectedFriendId), 30_000);
+    return () => clearInterval(timer);
+  }, [selectedFriendId]);
+
   // Toast auto-clear
   useEffect(() => {
     if (notificationToast) {
@@ -118,27 +149,12 @@ export default function App() {
   const activeFriends = friends.filter((f) => f.status === 'active');
   const selectedFriend = friends.find((f) => f.id === selectedFriendId) || null;
 
-  // Award Breath Experience and level up breath mastery
-  const awardBreathXP = (xp: number) => {
-    setCurrentUser((prev) => {
-      if (!prev) return null;
-      const newExp = prev.breathExp + xp;
-      const newLevel = newExp >= 50 ? 3 : newExp >= 20 ? 2 : 1;
-      return {
-        ...prev,
-        breathExp: newExp,
-        breathLevel: newLevel,
-        dailyBreathEnergy: Math.min(100, prev.dailyBreathEnergy + 5)
-      };
-    });
-  };
-
   const isSuspended = Boolean(
     currentUser?.suspendedUntil && currentUser.suspendedUntil > Date.now()
   );
 
   // Handler: Burst a bubble (checks 3 of 5 bursts quota)
-  const handleBurstBubble = (bubble: BubblePost) => {
+  const handleBurstBubble = async (bubble: BubblePost) => {
     if (!currentUser) return;
     if (isSuspended) {
       setNotificationToast(
@@ -167,119 +183,65 @@ export default function App() {
       return;
     }
 
-    // Decrement daily burst quota and record bubble ID
-    setCurrentUser((prev) => {
-      if (!prev) return null;
-      return {
-        ...prev,
-        dailyBurstsRemaining: Math.max(0, prev.dailyBurstsRemaining - 1),
-        burstBubbleIdsToday: [...prev.burstBubbleIdsToday, bubble.id]
-      };
-    });
-
-    awardBreathXP(10);
-    apiClient.burstBubble(bubble.id);
+    // The server keeps the quota: the bubble opens only once it agrees
+    const res = await apiClient.burstBubble(bubble.id);
+    if (!res.success || !res.data) {
+      setNotificationToast(res.error || 'This bubble could not be opened. Please try again.');
+      return;
+    }
+    const { dailyBurstsRemaining, breathExp, breathLevel } = res.data;
+    setCurrentUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            dailyBurstsRemaining,
+            breathExp,
+            breathLevel,
+            burstBubbleIdsToday: prev.burstBubbleIdsToday.includes(bubble.id)
+              ? prev.burstBubbleIdsToday
+              : [...prev.burstBubbleIdsToday, bubble.id]
+          }
+        : null
+    );
     setBurstingBubble(bubble);
   };
 
-  // Handler: Respond to a burst bubble
-  const handleReplyToBubble = (
+  // Handler: Respond to a burst bubble. The reply is the first letter, and it forms the pen pal.
+  // Resolves true once the server has accepted the letter, so the modal keeps the words otherwise.
+  const handleReplyToBubble = async (
     bubble: BubblePost,
     messageText: string,
     breathEffort: 'gentle' | 'balanced' | 'deep'
-  ) => {
-    if (!currentUser) return;
+  ): Promise<boolean> => {
+    if (!currentUser) return false;
     if (isSuspended) {
-      setNotificationToast(
-        'Account Suspended: Cannot send dispatches during your 7-day suspension.'
-      );
-      return;
+      setNotificationToast('Account Suspended: Cannot send dispatches during your 7-day suspension.');
+      return false;
     }
 
-    if (activeFriends.length >= 50) {
-      setNotificationToast(
-        'Connection limit reached: You currently have 50 active connections. Remove an inactive connection to add new ones.'
-      );
-      return;
-    }
-
-    let targetFriendId = bubble.authorId;
-    let existingFriend = friends.find((f) => f.id === targetFriendId);
-
-    if (!existingFriend) {
-      const newFriend: Friend = {
-        id: targetFriendId,
-        name: bubble.authorName,
-        age: bubble.authorAge,
-        location: bubble.authorLocation,
-        pronouns: 'they/them',
-        bio: `Author of bubble "${bubble.title}"`,
-        languages: ['English'],
-        hobbies: bubble.hobbies,
-        exchangeInterest: 'Literature & Philosophy Discussions',
-        avatar: bubble.authorAvatar,
-        status: 'active',
-        distanceKm: bubble.distanceKm,
-        mediaHandshake: {
-          requestedByMe: false,
-          requestedByThem: false,
-          approvedByMe: false,
-          approvedByThem: false
-        },
-        lastMessageSnippet: messageText,
-        lastMessageTime: Date.now(),
-        inTransitCount: 1,
-        unreadCount: 0
-      };
-      setFriends((prev) => [newFriend, ...prev]);
-    } else {
-      setFriends((prev) =>
-        prev.map((f) =>
-          f.id === targetFriendId
-            ? {
-                ...f,
-                status: 'active',
-                lastMessageSnippet: messageText,
-                lastMessageTime: Date.now(),
-                inTransitCount: (f.inTransitCount || 0) + 1
-              }
-            : f
-        )
-      );
-    }
-
-    // Delivery time based on breath effort
-    const deliveryMs =
-      breathEffort === 'deep'
-        ? 18 * 60 * 1000
-        : breathEffort === 'gentle'
-        ? 15 * 60 * 1000
-        : 10 * 60 * 1000;
-
-    const newMessage: DirectMessage = {
-      id: `msg-${Date.now()}`,
-      conversationId: targetFriendId,
-      senderId: currentUser.id,
-      recipientId: targetFriendId,
-      title: `In response to "${bubble.title}"`,
+    const friendId = bubble.authorId;
+    const res = await apiClient.sendMessage(friendId, {
+      title: `In response to "${bubble.title}"`.slice(0, 120),
       body: messageText,
-      sentAt: Date.now(),
-      deliveryDurationMs: deliveryMs,
-      arrivalAt: Date.now() + deliveryMs,
-      isDelivered: false,
       breathEffort
-    };
+    });
+    if (!res.success || !res.data) {
+      setNotificationToast(res.error || 'Your reply could not be sent. Please try again.');
+      return false;
+    }
 
-    setDirectMessages((prev) => ({
-      ...prev,
-      [targetFriendId]: [...(prev[targetFriendId] || []), newMessage]
-    }));
-
-    awardBreathXP(breathEffort === 'deep' ? 25 : breathEffort === 'gentle' ? 18 : 10);
+    const sent = res.data;
+    setDirectMessages((prev) => ({ ...prev, [friendId]: [...(prev[friendId] || []), sent] }));
+    if (res.reward) {
+      const { mixtureVialMl, breathExp, breathLevel } = res.reward;
+      setCurrentUser((prev) => (prev ? { ...prev, mixtureVialMl, breathExp, breathLevel } : null));
+    }
+    refreshOrbits();
 
     setNotificationToast(
-      `Bubble blown to ${bubble.authorName}! Estimated calm transit: ~${Math.round(deliveryMs / 60000)}m.`
+      `Bubble blown to ${bubble.authorName}! Estimated calm transit: ~${Math.max(1, Math.round(sent.deliveryDurationMs / 60000))}m.`
     );
+    return true;
   };
 
   // Handler: Decline a bubble
@@ -372,7 +334,6 @@ export default function App() {
                 : prev.suspendedUntil,
               moderationWarningsHistory: [warning, ...(prev.moderationWarningsHistory || [])]
             };
-            localStorage.setItem('bubble_user_profile_v2', JSON.stringify(updated));
             return updated;
           });
           setActiveWarningRecord(warning);
@@ -401,44 +362,49 @@ export default function App() {
         suspendedUntil: null,
         moderationWarningsHistory: []
       };
-      localStorage.setItem('bubble_user_profile_v2', JSON.stringify(updated));
       return updated;
     });
     setNotificationToast('All moderation warnings and 7-day suspension have been reset.');
   };
 
   // Handler: Unpublish bubble
-  const handleDeletePublishedBubble = (bubbleId: string) => {
+  const handleDeletePublishedBubble = async (bubbleId: string) => {
+    const res = await apiClient.deleteBubble(bubbleId);
+    if (!res.success) {
+      setNotificationToast(res.error || 'This bubble could not be unpublished. Please try again.');
+      return;
+    }
     setUserPublishedBubbles((prev) => prev.filter((b) => b.id !== bubbleId));
     setBubbles((prev) => prev.filter((b) => b.id !== bubbleId));
-    apiClient.deleteBubble(bubbleId);
     setNotificationToast('Bubble unpublished.');
   };
 
   // Handler: Stealth friend removal
-  const handleRemoveFriend = (friendId: string) => {
-    setFriends((prev) =>
-      prev.map((f) => (f.id === friendId ? { ...f, status: 'removed' } : f))
-    );
+  const handleRemoveFriend = async (friendId: string) => {
+    const res = await apiClient.releaseOrbit(friendId);
+    if (!res.success) {
+      setNotificationToast(res.error || 'This connection could not be removed. Please try again.');
+      return;
+    }
+    setFriends((prev) => prev.map((f) => (f.id === friendId ? { ...f, status: 'removed' } : f)));
     if (selectedFriendId === friendId) {
       setSelectedFriendId(null);
     }
-    apiClient.releaseOrbit(friendId);
-    setNotificationToast(
-      'Connection removed silently. They have not been notified.'
-    );
+    setNotificationToast('Connection removed silently. They have not been notified.');
   };
 
   // Handler: Restore removed friend
-  const handleRestoreFriend = (friendId: string) => {
+  const handleRestoreFriend = async (friendId: string) => {
     if (activeFriends.length >= 50) {
       setNotificationToast('Cannot restore: You have reached 50 active connections.');
       return;
     }
-    setFriends((prev) =>
-      prev.map((f) => (f.id === friendId ? { ...f, status: 'active' } : f))
-    );
-    apiClient.restoreOrbit(friendId);
+    const res = await apiClient.restoreOrbit(friendId);
+    if (!res.success) {
+      setNotificationToast(res.error || 'This connection could not be restored. Please try again.');
+      return;
+    }
+    setFriends((prev) => prev.map((f) => (f.id === friendId ? { ...f, status: 'active' } : f)));
     setNotificationToast('Connection restored to active list.');
   };
 
@@ -500,8 +466,10 @@ export default function App() {
     );
 
     const friendId = selectedFriend.id;
+    const friendName = selectedFriend.name;
     apiClient
       .sendMessage(friendId, {
+        title: data.title,
         body: data.body,
         breathEffort: effort,
         mediaAttachments: data.mediaAttachments
@@ -516,6 +484,18 @@ export default function App() {
           setNotificationToast(res.error || 'Your letter could not be sent. Please try again.');
           return;
         }
+        // The server's copy carries the real arrival time from distance and wind
+        if (res.data) {
+          const sent = res.data;
+          setDirectMessages((prev) => ({
+            ...prev,
+            [friendId]: (prev[friendId] || []).map((m) => (m.id === newMsg.id ? sent : m))
+          }));
+          setNotificationToast(
+            `Bubble sent to ${friendName}. Airmail drift in progress (~${Math.max(1, Math.round(sent.deliveryDurationMs / 60000))}m).`
+          );
+        }
+        refreshOrbits();
         // Rewards come from the server: only genuine replies earn mixture and XP
         if (res.reward) {
           const { mixtureVialMl, breathExp, breathLevel } = res.reward;
@@ -523,14 +503,15 @@ export default function App() {
         }
       });
 
-    setNotificationToast(
-      `Bubble sent to ${selectedFriend.name}. Airmail drift in progress (~${Math.round(deliveryMs / 60000)}m).`
-    );
   };
 
   // Handler: Media Handshake
-  const handleRequestMediaHandshake = (friendId: string) => {
-    apiClient.handshakeMedia(friendId, 'request');
+  const handleRequestMediaHandshake = async (friendId: string) => {
+    const res = await apiClient.handshakeMedia(friendId, 'request');
+    if (!res.success) {
+      setNotificationToast(res.error || 'The handshake request could not be sent. Please try again.');
+      return;
+    }
     setFriends((prev) =>
       prev.map((f) =>
         f.id === friendId
@@ -550,8 +531,12 @@ export default function App() {
     );
   };
 
-  const handleApproveMediaHandshake = (friendId: string) => {
-    apiClient.handshakeMedia(friendId, 'approve');
+  const handleApproveMediaHandshake = async (friendId: string) => {
+    const res = await apiClient.handshakeMedia(friendId, 'approve');
+    if (!res.success) {
+      setNotificationToast(res.error || 'The handshake could not be approved. Please try again.');
+      return;
+    }
     setFriends((prev) =>
       prev.map((f) =>
         f.id === friendId
@@ -572,28 +557,11 @@ export default function App() {
     );
   };
 
-  // Fast-Forward Transit Tester tool
-  const handleFastForwardTransit = () => {
-    apiClient.accelerateWinds();
-    setDirectMessages((prev) => {
-      const updated = { ...prev };
-      Object.keys(updated).forEach((convId) => {
-        updated[convId] = updated[convId].map((msg) => ({
-          ...msg,
-          isDelivered: true,
-          arrivalAt: Date.now() - 1000
-        }));
-      });
-      return updated;
-    });
-
-    setFriends((prev) =>
-      prev.map((f) => ({
-        ...f,
-        inTransitCount: 0
-      }))
-    );
-
+  // Dev-only tester: deliver every letter in flight now, then show what the server says
+  const handleFastForwardTransit = async () => {
+    await apiClient.accelerateWinds();
+    await refreshOrbits();
+    if (selectedFriendId) await refreshThread(selectedFriendId);
     setNotificationToast('Air currents accelerated! All dispatches arrived.');
   };
 
@@ -743,6 +711,7 @@ export default function App() {
               <span>Soul Profile</span>
             </button>
 
+            {import.meta.env.DEV && (
             <button
               onClick={handleFastForwardTransit}
               title="Fast-forward delivery for testing"
@@ -751,6 +720,7 @@ export default function App() {
               <FastForward className="w-3.5 h-3.5 text-teal-600" />
               <span>Accelerate Winds</span>
             </button>
+            )}
           </nav>
 
           {/* Zone 3: Soap Mixture Vial + Avatar + Primary Action */}
@@ -837,12 +807,14 @@ export default function App() {
               </span>
             </div>
           </div>
-          <button
-            onClick={handleResetWarningsAndSuspension}
-            className="px-3 py-1 bg-rose-800 hover:bg-rose-700 text-rose-100 rounded-lg text-[11px] font-mono transition-colors shrink-0 flex items-center gap-1 border border-rose-700"
-          >
-            <span>Dev Test: Reset Suspension</span>
-          </button>
+          {import.meta.env.DEV && (
+            <button
+              onClick={handleResetWarningsAndSuspension}
+              className="px-3 py-1 bg-rose-800 hover:bg-rose-700 text-rose-100 rounded-lg text-[11px] font-mono transition-colors shrink-0 flex items-center gap-1 border border-rose-700"
+            >
+              <span>Dev Test: Reset Suspension</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -873,7 +845,7 @@ export default function App() {
               }
               setIsCreateBubbleOpen(true);
             }}
-            onAccelerateWinds={handleFastForwardTransit}
+            onAccelerateWinds={import.meta.env.DEV ? handleFastForwardTransit : undefined}
             isSuspended={isSuspended}
             isMobileDrawerOpen={isMobileDrawerOpen}
             onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
@@ -986,9 +958,13 @@ export default function App() {
         initialConfig={currentUser.avatar}
         isOpen={isAvatarEditorOpen}
         onClose={() => setIsAvatarEditorOpen(false)}
-        onSave={(newAvatar) => {
+        onSave={async (newAvatar) => {
+          const previous = currentUser.avatar;
           setCurrentUser((prev) => (prev ? { ...prev, avatar: newAvatar } : null));
-          apiClient.updateAvatar(newAvatar);
+          if (!(await apiClient.updateAvatar(newAvatar))) {
+            setCurrentUser((prev) => (prev ? { ...prev, avatar: previous } : null));
+            setNotificationToast('Your avatar could not be saved. Please try again.');
+          }
         }}
       />
 
@@ -1019,7 +995,7 @@ export default function App() {
         onClose={() => setIsWarningModalOpen(false)}
         warningRecord={activeWarningRecord}
         currentUser={currentUser}
-        onResetWarningsAndSuspension={handleResetWarningsAndSuspension}
+        onResetWarningsAndSuspension={import.meta.env.DEV ? handleResetWarningsAndSuspension : undefined}
       />
     </div>
   );

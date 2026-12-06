@@ -1,4 +1,4 @@
-import app from './server/index';
+import app from './server/app';
 import { db, client } from './server/db';
 import { authOtps, users, bubbles, bubbleHobbies, userUnlockedTypes, userHobbies } from './server/db/schema';
 import { eq } from 'drizzle-orm';
