@@ -15,7 +15,8 @@ interface ModerationWarningModalProps {
   onClose: () => void;
   warningRecord: ModerationWarningRecord | null;
   currentUser: UserProfile;
-  onResetWarningsAndSuspension: () => void;
+  /** Dev builds only: clears warnings for testing. */
+  onResetWarningsAndSuspension?: () => void;
 }
 
 export const ModerationWarningModal: React.FC<ModerationWarningModalProps> = ({
@@ -182,17 +183,21 @@ export const ModerationWarningModal: React.FC<ModerationWarningModalProps> = ({
 
         {/* Footer */}
         <div className="px-6 py-4 bg-stone-100/70 border-t border-stone-200 flex items-center justify-between">
-          <button
-            onClick={() => {
-              onResetWarningsAndSuspension();
-              onClose();
-            }}
-            title="Reset warnings for developer test"
-            className="text-[11px] text-stone-500 hover:text-stone-800 flex items-center gap-1 transition-colors"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Dev Test: Reset Warnings</span>
-          </button>
+          {onResetWarningsAndSuspension ? (
+            <button
+              onClick={() => {
+                onResetWarningsAndSuspension();
+                onClose();
+              }}
+              title="Reset warnings for developer test"
+              className="text-[11px] text-stone-500 hover:text-stone-800 flex items-center gap-1 transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Dev Test: Reset Warnings</span>
+            </button>
+          ) : (
+            <span />
+          )}
 
           <button
             onClick={onClose}

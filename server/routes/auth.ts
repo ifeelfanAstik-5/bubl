@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { eq, and, gt, gte, isNull, desc, sql } from 'drizzle-orm';
-import { db, checkDatabaseConnection } from '../db';
+import { db } from '../db';
 import { users, userHobbies, userUnlockedTypes, authOtps, burstLogs, moderationWarnings, NEUTRAL_AVATAR } from '../db/schema';
 import { hashPassword, verifyPassword } from '../services/authService';
 import { sendOtpEmail } from '../services/emailService';
@@ -196,9 +196,6 @@ async function consumeOtp(email: string, code: string, purpose: OtpPurpose): Pro
   return consumed.length > 0;
 }
 
-const dbUnavailable = (c: Context) =>
-  c.json({ success: false, error: 'Database service is currently unreachable.' }, 503);
-
 // 1. Password Login (Accepts Identifier = Username or Email)
 const LoginSchema = z.object({
   identifier: z.string().optional(),
@@ -210,7 +207,6 @@ authRoutes.post('/login', zValidator('json', LoginSchema), async (c) => {
   const { identifier, email, password } = c.req.valid('json');
   const targetId = (identifier || email || '').trim().toLowerCase();
 
-  if (!(await checkDatabaseConnection())) return dbUnavailable(c);
   if (!targetId) {
     return c.json({ success: false, error: 'Please enter your username or email address.' }, 400);
   }
@@ -265,7 +261,6 @@ authRoutes.post('/google', zValidator('json', GoogleAuthSchema), async (c) => {
   if (!process.env.GOOGLE_CLIENT_ID) {
     return c.json({ success: false, error: 'Google sign-in is not configured on this server.' }, 503);
   }
-  if (!(await checkDatabaseConnection())) return dbUnavailable(c);
 
   let payload: Awaited<ReturnType<typeof verifyGoogleCredential>>;
   try {
@@ -324,7 +319,6 @@ authRoutes.post('/register-simple', zValidator('json', SimpleRegisterSchema), as
   const normalizedEmail = email.toLowerCase().trim();
   const trimmedNickname = nickname.trim();
 
-  if (!(await checkDatabaseConnection())) return dbUnavailable(c);
 
   try {
     // Conflicts are checked before consuming the code so a taken username doesn't burn it.
@@ -371,7 +365,6 @@ authRoutes.post('/otp/request', zValidator('json', RequestOtpSchema), async (c) 
   const { email, purpose } = c.req.valid('json');
   const normalizedEmail = email.toLowerCase().trim();
 
-  if (!(await checkDatabaseConnection())) return dbUnavailable(c);
 
   try {
     const existingUsers = await db.select({ id: users.id }).from(users).where(eq(users.email, normalizedEmail));
@@ -447,7 +440,6 @@ authRoutes.post('/otp/verify-login', zValidator('json', VerifyLoginOtpSchema), a
   const { email, code } = c.req.valid('json');
   const normalizedEmail = email.toLowerCase().trim();
 
-  if (!(await checkDatabaseConnection())) return dbUnavailable(c);
 
   try {
     const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, normalizedEmail));
