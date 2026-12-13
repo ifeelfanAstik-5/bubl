@@ -160,3 +160,32 @@
   filter: blur(0.5px);
 }
 
+
+/* Sky moods: echo sends one soft ripple across the sky */
+@keyframes skyEchoRipple {
+  0% { transform: translate(-50%, -50%) scale(0.05); opacity: 0.55; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+}
+.sky-echo-ripple {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  width: 160vmax;
+  height: 160vmax;
+  border-radius: 9999px;
+  border: 2px solid rgba(125, 175, 210, 0.55);
+  box-shadow: 0 0 40px rgba(125, 175, 210, 0.25) inset;
+  animation: skyEchoRipple 2.8s cubic-bezier(0.2, 0.6, 0.3, 1) forwards;
+}
+
+/* People who ask their system for less motion get stillness: colour may change, nothing drifts */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
