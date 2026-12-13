@@ -43,7 +43,10 @@ interface CreateBubbleModalProps {
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-const TYPE_ICONS: Record<BubbleType, React.ReactNode> = {
+// Spirit bubls are sent to one pen pal, so only sky types are offered here.
+const SKY_TYPES = BUBBLE_TYPES.filter((t) => !t.messageOnly);
+
+const TYPE_ICONS: Partial<Record<BubbleType, React.ReactNode>> = {
   thought: <FileText className="w-4 h-4 text-stone-700" />,
   echo: <HelpCircle className="w-4 h-4 text-sky-700" />,
   resonance: <Sparkles className="w-4 h-4 text-amber-700" />,
@@ -254,7 +257,7 @@ export const CreateBubbleModal: React.FC<CreateBubbleModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs font-medium text-stone-700 block">
-                Select Bubble Type (Unlocked: {unlockedList.length}/{BUBBLE_TYPES.length})
+                Select Bubble Type (Unlocked: {SKY_TYPES.filter((t) => unlockedList.includes(t.id)).length}/{SKY_TYPES.length})
               </label>
               <span className="text-[11px] text-stone-400">
                 More unlocked through breath mastery & gifts
@@ -262,7 +265,7 @@ export const CreateBubbleModal: React.FC<CreateBubbleModalProps> = ({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {BUBBLE_TYPES.map((type) => {
+              {SKY_TYPES.map((type) => {
                 const isUnlocked = unlockedList.includes(type.id);
                 const isSelected = bubbleType === type.id;
 

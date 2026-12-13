@@ -1,8 +1,26 @@
 # Changelog
 
-All notable changes to Bubl. Newest first. The database is still disposable (no real users), so each release ships one regenerated baseline migration.
+All notable changes to Bubl. Newest first. Member accounts exist now, so schema changes ship as additive migrations instead of a regenerated baseline.
 
-## [Unreleased] — `functionfix` (PR 3): a fully working app
+## [Unreleased] — `bubltypes`: bubl types, step 1 (server mechanisms)
+
+Every number below is a placeholder. Open decisions are in [`docs/TODO-bubl-types.md`](docs/TODO-bubl-types.md).
+
+### Added
+- **Breath costs soap fluid.** A gentle breath is free and slowest. Balanced costs 5ml and deep costs 15ml, and both travel faster. Breath choices show their cost.
+- **Unlocks are earned.** Reaching Level 2 unlocks resonance and haiku, and Level 3 unlocks ember. Bubls with one pen pal on 7 different days unlock the lantern. Earned types wait to be shown to the person (`newBubbleTypes`, `POST /api/me/bubble-types/seen`).
+- **Spirit bubl** (new, sent only to a pen pal): one a week, never released into the sky.
+- Resonance bubbles open only for readers who share a hobby, and name the shared hobbies.
+- An echo reply needs a real answer (20 characters or more) and carries the question with it.
+
+### Changed
+- Breath Level thresholds are now 150 XP (Level 2) and 400 XP (Level 3), up from 20 and 50. Stored levels catch up when the profile loads.
+- A first bubl must say which burst bubble it answers (`replyToBubbleId`). Locked types cannot be sent as bubls, and an echo bubble cannot be published without its question.
+
+### Database
+- Migration `0001_bubl_types` (additive): `messages.reply_to_bubble_id`, `messages.echo_question`, `user_unlocked_types.announced`. **Apply it to production before the server deploys.**
+
+## `functionfix` (PR 3): a fully working app
 
 Letters, bursts and pen pals now work end to end against the server. No schema change, so no database migration is needed.
 

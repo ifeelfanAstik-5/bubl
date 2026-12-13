@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { db } from '../db';
 import crypto from 'crypto';
-import { bubbles, bubbleHobbies, burstLogs, users, userUnlockedTypes, moderationWarnings } from '../db/schema';
+import { bubbles, bubbleHobbies, burstLogs, users, userHobbies, userUnlockedTypes, moderationWarnings } from '../db/schema';
 import { eq, and, desc, ne } from 'drizzle-orm';
 import { getUserIdFromRequest } from './auth';
 import { analyzeTitle, analyzeContent } from '../../shared/moderation';
@@ -13,6 +13,7 @@ import {
   BUBBLE_COST_ML,
   BURST_XP,
   PUBLISH_XP,
+  BUBBLE_TYPES,
   MAX_WARNINGS_BEFORE_SUSPENSION,
   SUSPENSION_DURATION_MS,
   breathLevelFor
@@ -28,6 +29,7 @@ import {
   type UserRow
 } from '../services/userState';
 import { BubbleTypeSchema, BubbleColorSchema, HobbySchema } from '../services/validation';
+import { syncProgress } from '../services/unlockService';
 import { calculateGeodesicDistanceKm } from '../services/weatherService';
 
 export const bubbleRoutes = new Hono();
@@ -127,6 +129,18 @@ bubbleRoutes.get('/atmosphere', async (c) => {
 
 const BurstSchema = z.object({ bubbleId: z.string().min(1).max(200) });
 
+/** Passions the reader and a bubble have in common. */
+async function sharedHobbiesFor(ex: DbExecutor, userId: string, bubbleId: string): Promise<string[]> {
+  const [mine, its] = await Promise.all([
+    ex.select({ hobby: userHobbies.hobby }).from(userHobbies).where(eq(userHobbies.userId, userId)),
+    ex.select({ hobby: bubbleHobbies.hobby }).from(bubbleHobbies).where(eq(bubbleHobbies.bubbleId, bubbleId))
+  ]);
+  const mineSet = new Set(mine.map((h) => h.hobby));
+  return [...new Set(its.map((h) => h.hobby))].filter((h) => mineSet.has(h));
+}
+
+const MESSAGE_ONLY_TYPES = new Set<string>(BUBBLE_TYPES.filter((t) => t.messageOnly).map((t) => t.id));
+
 // POST /api/bubbles/burst (Open a drifting bubble: 3 per day, re-reading today's bubbles is free)
 bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
   const userId = await getUserIdFromRequest(c);
@@ -159,6 +173,22 @@ bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
         return c.json({ success: false, error: 'Bubble not found.' }, 404);
       }
 
+      // A resonance bubble opens only for readers who share at least one of its passions.
+      let sharedHobbies: string[] | undefined;
+      if (bubble.bubbleType === 'resonance') {
+        sharedHobbies = await sharedHobbiesFor(tx, userId, bubbleId);
+        if (sharedHobbies.length === 0) {
+          return c.json(
+            {
+              success: false,
+              reason: 'out_of_tune',
+              error: 'This bubble hums with passions you do not share yet, so it stays out of tune for you.'
+            },
+            403
+          );
+        }
+      }
+
       const today = todayStr();
       const [already] = await tx
         .select({ id: burstLogs.id })
@@ -172,7 +202,9 @@ bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
             alreadyBurst: true,
             dailyBurstsRemaining: u.dailyBurstsRemaining,
             breathExp: u.breathExp,
-            breathLevel: u.breathLevel
+            breathLevel: u.breathLevel,
+            sharedHobbies,
+            newBubbleTypes: []
           }
         });
       }
@@ -206,7 +238,9 @@ bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
             alreadyBurst: true,
             dailyBurstsRemaining: u.dailyBurstsRemaining,
             breathExp: u.breathExp,
-            breathLevel: u.breathLevel
+            breathLevel: u.breathLevel,
+            sharedHobbies,
+            newBubbleTypes: []
           }
         });
       }
@@ -223,6 +257,7 @@ bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
           updatedAt: new Date()
         })
         .where(eq(users.id, userId));
+      const newBubbleTypes = await syncProgress({ ...u, breathExp: newExp, breathLevel: newLevel }, tx);
 
       return c.json({
         success: true,
@@ -230,7 +265,9 @@ bubbleRoutes.post('/burst', zValidator('json', BurstSchema), async (c) => {
           alreadyBurst: false,
           dailyBurstsRemaining: newRemaining,
           breathExp: newExp,
-          breathLevel: newLevel
+          breathLevel: newLevel,
+          sharedHobbies,
+          newBubbleTypes
         }
       });
     });
@@ -329,6 +366,13 @@ bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
         return c.json({ success: false, error: PROFILE_SETUP_REQUIRED }, 403);
       }
 
+      if (data.bubbleType === 'echo' && (data.promptQuestion?.length ?? 0) < 8) {
+        return c.json({ success: false, error: 'An echo bubble carries a question: please write one (8 characters or more).' }, 400);
+      }
+      if (MESSAGE_ONLY_TYPES.has(data.bubbleType)) {
+        return c.json({ success: false, error: 'This kind of bubl is sent to one pen pal, not released into the sky.' }, 400);
+      }
+
       const unlocked = await tx
         .select({ bubbleType: userUnlockedTypes.bubbleType })
         .from(userUnlockedTypes)
@@ -405,6 +449,7 @@ bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
           updatedAt: new Date()
         })
         .where(eq(users.id, userId));
+      const newBubbleTypes = await syncProgress({ ...u, breathExp, breathLevel }, tx);
 
       let warning: ModerationWarningRecord | undefined;
       if (!approved) {
@@ -432,6 +477,7 @@ bubbleRoutes.post('/', zValidator('json', CreateBubbleSchema), async (c) => {
         mixtureVialMl,
         breathExp,
         breathLevel,
+        newBubbleTypes,
         moderation: { approved, warning }
       });
     });

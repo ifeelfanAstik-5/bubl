@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { db } from '../db';
 import { users, userHobbies, userUnlockedTypes } from '../db/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { getUserIdFromRequest, buildUserProfile, isNicknameTaken } from './auth';
 import {
   BREATH_PAUSE_COOLDOWN_MS,
@@ -13,6 +13,7 @@ import {
   breathLevelFor
 } from '../../shared/constants';
 import { loadUser, type DbExecutor } from '../services/userState';
+import { markAnnounced, syncProgress } from '../services/unlockService';
 import {
   AvatarSchema,
   HobbySchema,
@@ -44,6 +45,22 @@ userRoutes.get('/me', async (c) => {
   } catch (error) {
     console.error(error);
     return c.json({ success: false, error: 'Failed to fetch user profile' }, 500);
+  }
+});
+
+// POST /api/me/bubble-types/seen (The app has shown the "a new bubl found you" moment for these types)
+const SeenTypesSchema = z.object({ types: z.array(z.string().max(40)).min(1).max(20) });
+userRoutes.post('/me/bubble-types/seen', zValidator('json', SeenTypesSchema), async (c) => {
+  const userId = await getUserIdFromRequest(c);
+  if (!userId) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  try {
+    await markAnnounced(userId, c.req.valid('json').types);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error(error);
+    return c.json({ success: false, error: 'Could not save that.' }, 500);
   }
 });
 
@@ -88,12 +105,14 @@ userRoutes.post('/breathe', async (c) => {
           updatedAt: new Date()
         })
         .where(eq(users.id, userId));
+      const newBubbleTypes = await syncProgress({ ...u, breathExp: newExp, breathLevel: newLevel }, tx);
 
       return c.json({
         success: true,
         mixtureVialMl: newVial,
         breathExp: newExp,
         breathLevel: newLevel,
+        newBubbleTypes,
         nextBreathPauseAt: now + BREATH_PAUSE_COOLDOWN_MS,
         message: `Mindful breath completed: +${BREATH_PAUSE_ML}ml Soap Mixture infused into your vial.`
       });
@@ -107,10 +126,18 @@ userRoutes.post('/breathe', async (c) => {
 /** Replaces the person's starter bubble-type picks, keeping any non-starter types they have earned. */
 async function setStarterTypes(ex: DbExecutor, userId: string, starters: string[]) {
   const existing = await ex.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
-  const earned = existing.map((t) => t.bubbleType).filter((t) => !STARTER_BUBBLE_TYPES.includes(t));
-  const next = [...new Set([...starters, ...earned])];
-  await ex.delete(userUnlockedTypes).where(eq(userUnlockedTypes.userId, userId));
-  await ex.insert(userUnlockedTypes).values(next.map((t) => ({ id: `ut_${userId}_${t}`, userId, bubbleType: t })));
+  const dropped = existing
+    .map((t) => t.bubbleType)
+    .filter((t) => STARTER_BUBBLE_TYPES.includes(t) && !starters.includes(t));
+  if (dropped.length > 0) {
+    await ex
+      .delete(userUnlockedTypes)
+      .where(and(eq(userUnlockedTypes.userId, userId), inArray(userUnlockedTypes.bubbleType, dropped)));
+  }
+  await ex
+    .insert(userUnlockedTypes)
+    .values([...new Set(starters)].map((t) => ({ id: `ut_${userId}_${t}`, userId, bubbleType: t })))
+    .onConflictDoNothing();
 }
 
 async function setHobbies(ex: DbExecutor, userId: string, hobbies: string[]) {

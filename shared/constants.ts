@@ -23,16 +23,75 @@ export const LETTER_REPLY_XP = { gentle: 15, balanced: 10, deep: 20 } as const;
  * (0.8x drift time), gentle slowest (1.2x), see calculateWindPacedTransitMs. The XP is
  * earned only when the letter is a reply to one that has arrived.
  */
+/**
+ * Bubl tuning: every number here is a placeholder until it is decided.
+ * Open decisions are listed in docs/TODO-bubl-types.md.
+ */
+export const BUBL_TUNING = {
+  /** Soap fluid a breath costs. A gentle breath is free; deeper breaths travel faster and spend fluid. */
+  breathCostMl: { gentle: 0, balanced: 5, deep: 15 },
+  /** Breath XP needed to reach each level. */
+  levelXp: { 2: 150, 3: 400 },
+  /** Distinct days with bubls between one pair of pen pals (either side) that unlock the lantern. */
+  lanternBublDays: 7,
+  /** Spirit bubls a person may send in any 7-day window. */
+  spiritPerWeek: 1,
+  /** Shortest answer accepted when replying to an echo question. */
+  echoMinAnswerChars: 20,
+  /** Sky moods: how long they last and how many particles they may draw. */
+  moodDurationMs: { echo: 3_000, lantern: 8_000, haiku: 12_000, spirit: 25_000 },
+  moodMaxParticles: 12
+} as const;
+
+export type BreathEffort = 'gentle' | 'balanced' | 'deep';
+
 export const BREATH_EFFORTS = [
-  { id: 'deep', label: 'Deep Exhale', pace: 'Fastest drift' },
-  { id: 'balanced', label: 'Balanced Puff', pace: 'Steady drift' },
-  { id: 'gentle', label: 'Gentle Breeze', pace: 'Slowest drift' }
+  { id: 'deep', label: 'Deep Exhale', pace: 'Fastest drift', costMl: BUBL_TUNING.breathCostMl.deep },
+  { id: 'balanced', label: 'Balanced Puff', pace: 'Steady drift', costMl: BUBL_TUNING.breathCostMl.balanced },
+  { id: 'gentle', label: 'Gentle Breeze', pace: 'Slowest drift', costMl: BUBL_TUNING.breathCostMl.gentle }
 ] as const;
 export const BURST_XP = 10;
 export const PUBLISH_XP = 25;
 
 /** Breath level thresholds shared by client and server. */
-export const breathLevelFor = (exp: number) => (exp >= 50 ? 3 : exp >= 20 ? 2 : 1);
+export const breathLevelFor = (exp: number) =>
+  exp >= BUBL_TUNING.levelXp[3] ? 3 : exp >= BUBL_TUNING.levelXp[2] ? 2 : 1;
+
+/**
+ * How each bubble type is earned (placeholders, see docs/TODO-bubl-types.md).
+ * - starter: chosen at signup
+ * - level: reached that Breath Level
+ * - bublDays: bubls exchanged with one pen pal on that many different days
+ * - everyone: available to all; spirit is limited by BUBL_TUNING.spiritPerWeek instead
+ */
+export type UnlockRule =
+  | { kind: 'starter' }
+  | { kind: 'level'; level: 2 | 3 }
+  | { kind: 'bublDays'; days: number }
+  | { kind: 'everyone' };
+
+export const UNLOCK_RULES: Record<BubbleType, UnlockRule> = {
+  thought: { kind: 'starter' },
+  echo: { kind: 'starter' },
+  resonance: { kind: 'level', level: 2 },
+  lantern: { kind: 'bublDays', days: BUBL_TUNING.lanternBublDays },
+  ember: { kind: 'level', level: 3 },
+  haiku: { kind: 'level', level: 2 },
+  spirit: { kind: 'everyone' }
+};
+
+export function unlockRequirementText(rule: UnlockRule): string {
+  switch (rule.kind) {
+    case 'starter':
+      return 'Available at start';
+    case 'level':
+      return `Reach Breath Level ${rule.level}`;
+    case 'bublDays':
+      return `Share bubls with one pen pal on ${rule.days} different days`;
+    case 'everyone':
+      return `Open to everyone, ${BUBL_TUNING.spiritPerWeek} a week`;
+  }
+}
 
 export const ALL_HOBBIES = [
   'Literature',
@@ -124,14 +183,7 @@ export const HOBBY_ICONS: Record<string, string> = {
   'Psychology': '🧠'
 };
 
-/**
- * Non-starter bubble types are shown as "Coming later" because unlocking is not built yet.
- * Planned unlock rules (to pick up after the app is fully functional):
- *   resonance: reach Breath Level 2 (or receive one from a pen pal); only readers with shared hobbies can burst it
- *   lantern:   7 days of steady correspondence with a pen pal
- *   ember:     reach Breath Level 3
- *   haiku:     a pen pal sends you a verse, or steady presence
- */
+/** Bubble types. How each is earned lives in UNLOCK_RULES; open choices in docs/TODO-bubl-types.md. */
 export const BUBBLE_TYPES: BubbleTypeDefinition[] = [
   {
     id: 'thought',
@@ -161,7 +213,7 @@ export const BUBBLE_TYPES: BubbleTypeDefinition[] = [
     icon: 'sparkles',
     color: '#D97757',
     isStarterChoice: false,
-    unlockRequirement: 'Coming later'
+    unlockRequirement: unlockRequirementText(UNLOCK_RULES.resonance)
   },
   {
     id: 'lantern',
@@ -171,7 +223,7 @@ export const BUBBLE_TYPES: BubbleTypeDefinition[] = [
     icon: 'lamp',
     color: '#C4973B',
     isStarterChoice: false,
-    unlockRequirement: 'Coming later'
+    unlockRequirement: unlockRequirementText(UNLOCK_RULES.lantern)
   },
   {
     id: 'ember',
@@ -181,7 +233,7 @@ export const BUBBLE_TYPES: BubbleTypeDefinition[] = [
     icon: 'flame',
     color: '#B05D3B',
     isStarterChoice: false,
-    unlockRequirement: 'Coming later'
+    unlockRequirement: unlockRequirementText(UNLOCK_RULES.ember)
   },
   {
     id: 'haiku',
@@ -191,7 +243,18 @@ export const BUBBLE_TYPES: BubbleTypeDefinition[] = [
     icon: 'feather',
     color: '#5E8B67',
     isStarterChoice: false,
-    unlockRequirement: 'Coming later'
+    unlockRequirement: unlockRequirementText(UNLOCK_RULES.haiku)
+  },
+  {
+    id: 'spirit',
+    name: 'Spirit Bubl',
+    tagline: 'A rare evening glow',
+    description: 'A very rare bubl for one pen pal. When it opens, their sky dims to evening and fireflies drift for a moment.',
+    icon: 'sparkle',
+    color: '#5B5F97',
+    isStarterChoice: false,
+    unlockRequirement: unlockRequirementText(UNLOCK_RULES.spirit),
+    messageOnly: true
   }
 ];
 

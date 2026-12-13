@@ -163,6 +163,7 @@ export const INITIAL_USER: UserProfile = {
   breathExp: 22,
   dailyBreathEnergy: 85,
   unlockedBubbleTypes: ['thought', 'echo'],
+  newBubbleTypes: [],
   moderationWarningsCount: 0,
   suspendedUntil: null,
   moderationWarningsHistory: [],

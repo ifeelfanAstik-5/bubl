@@ -67,7 +67,9 @@ export const userHobbies = pgTable('user_hobbies', {
 export const userUnlockedTypes = pgTable('user_unlocked_types', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  bubbleType: text('bubble_type').notNull()
+  bubbleType: text('bubble_type').notNull(),
+  // False until the person has been shown an earned type (starter picks are announced already)
+  announced: boolean('announced').notNull().default(true)
 });
 
 // COMMUNITY & USER BUBBLES
@@ -149,6 +151,9 @@ export const messages = pgTable('messages', {
   body: text('body').notNull(),
   bubbleType: text('bubble_type').default('thought'),
   breathEffort: text('breath_effort').default('balanced'),
+  // The bubble this bubl answers, and the echo question it answers if there was one
+  replyToBubbleId: text('reply_to_bubble_id').references(() => bubbles.id, { onDelete: 'set null' }),
+  echoQuestion: text('echo_question'),
   sentAt: bigint('sent_at', { mode: 'number' }).notNull(),
   deliveryDurationMs: bigint('delivery_duration_ms', { mode: 'number' }).notNull(),
   arrivalAt: bigint('arrival_at', { mode: 'number' }).notNull(),
