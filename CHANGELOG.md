@@ -2,7 +2,19 @@
 
 All notable changes to Bubl. Newest first. Member accounts exist now, so schema changes ship as additive migrations instead of a regenerated baseline.
 
-## [Unreleased] — `bubltypes`: bubl types, step 1 (server mechanisms)
+## [Unreleased] — `skymoods`: bubl types, step 2 (sky moods)
+
+### Added
+- **Sky moods.** Opening a bubl that carries a mood briefly changes your own sky, once per bubl, with a soft sound. Echo sends a ripple, lantern glows, haiku drifts a few sakura petals over a pink tint, and spirit dims the sky to evening with fireflies.
+- Resonance plays a harmony chord that grows with the passions you share.
+- **"A new bubl found you"**: each newly earned type floats in once and previews its mood.
+- A sound on/off toggle in the header.
+
+### Changed
+- System reduced-motion is respected: moods only change colour, and the app's floating animations stop.
+- The XP bar uses the new level thresholds (it showed "/50").
+
+## `bubltypes`: bubl types, step 1 (server mechanisms)
 
 Every number below is a placeholder. Open decisions are in [`docs/TODO-bubl-types.md`](docs/TODO-bubl-types.md).
 
