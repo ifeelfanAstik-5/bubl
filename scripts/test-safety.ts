@@ -6,9 +6,18 @@
 import crypto from 'crypto';
 import app from '../server/app';
 import { db, client } from '../server/db';
-import { users, bubbles, burstLogs, messages, userUnlockedTypes, moderationWarnings } from '../server/db/schema';
+import {
+  users,
+  bubbles,
+  bubbleHobbies,
+  burstLogs,
+  messages,
+  userHobbies,
+  userUnlockedTypes,
+  moderationWarnings
+} from '../server/db/schema';
 import { createSession } from '../server/services/sessionService';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 function expect(condition: unknown, message: string) {
   if (!condition) throw new Error(message);
@@ -53,7 +62,7 @@ function call(user: U | null, method: string, path: string, body?: unknown, head
   });
 }
 
-async function makeBubble(author: U) {
+async function makeBubble(author: U, extra: Partial<typeof bubbles.$inferInsert> = {}, hobbies: string[] = []) {
   const id = `bubble_test_${crypto.randomBytes(5).toString('hex')}`;
   await db.insert(bubbles).values({
     id,
@@ -62,8 +71,12 @@ async function makeBubble(author: U) {
     content: 'x'.repeat(50),
     bubbleType: 'thought',
     bubbleColor: '#EDF3F7',
-    moderationStatus: 'clean'
+    moderationStatus: 'clean',
+    ...extra
   });
+  if (hobbies.length) {
+    await db.insert(bubbleHobbies).values(hobbies.map((h) => ({ id: `bh_${id}_${h.replace(/\s+/g, '_')}`, bubbleId: id, hobby: h })));
+  }
   return id;
 }
 
@@ -105,7 +118,8 @@ async function run() {
   const stranger = await call(carol, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Hello there' });
   expect(stranger.status === 403, 'messaging a user whose bubble you never burst is refused');
 
-  const first = await (await call(bob, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Your rain bubble moved me.' })).json();
+  expect((await call(bob, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Your rain bubble moved me.' })).status === 403, 'a first letter must say which burst bubble it answers');
+  const first = await (await call(bob, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Your rain bubble moved me.', replyToBubbleId: aliceBubble })).json();
   expect(first.success && first.reward?.rewarded === false, 'first letter after a burst is sent, without a reply reward');
 
   // Replying to a burst bubble forms the pen pal on both sides
@@ -123,7 +137,7 @@ async function run() {
   // Unrelated letters must be untouched by another user's accelerate-winds
   const carolBubble = await makeBubble(carol);
   await call(alice, 'POST', '/api/bubbles/burst', { bubbleId: carolBubble });
-  const toCarol = await (await call(alice, 'POST', `/api/orbits/${carol.id}/messages`, { body: 'Lovely bubble.' })).json();
+  const toCarol = await (await call(alice, 'POST', `/api/orbits/${carol.id}/messages`, { body: 'Lovely bubble.', replyToBubbleId: carolBubble })).json();
   await call(bob, 'POST', '/api/dev/accelerate-winds');
   const [carolMsg] = await db.select().from(messages).where(eq(messages.id, toCarol.data.id));
   expect(carolMsg.arrivalAt > Date.now(), "accelerate-winds leaves other users' letters alone");
@@ -134,7 +148,10 @@ async function run() {
 
   const aliceBefore = (await (await call(alice, 'GET', '/api/me')).json()).data;
   const reply = await (await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, { body: 'Thank you, I loved yours too.', breathEffort: 'deep' })).json();
-  expect(reply.reward?.rewarded && reply.reward.mixtureVialMl === Math.min(100, aliceBefore.mixtureVialMl + 10), 'a reply to a delivered letter earns +10ml');
+  expect(
+    reply.reward?.rewarded && reply.reward.mixtureVialMl === Math.min(100, aliceBefore.mixtureVialMl - 15 + 10),
+    'a deep-breath reply to a delivered letter spends 15ml and earns +10ml'
+  );
   const again = await (await call(alice, 'POST', `/api/orbits/${bob.id}/messages`, { body: 'And one more thought.' })).json();
   expect(again.success && again.reward?.rewarded === false, 'a second letter in a row earns nothing');
 
@@ -217,12 +234,85 @@ async function run() {
   expect((await call(newbie, 'POST', '/api/me/setup', { ...setupBody, hobbies: ['Literature'] })).status === 400, 'setup needs at least 3 hobbies');
   const setupRes = await (await call(newbie, 'POST', '/api/me/setup', setupBody)).json();
   expect(
-    setupRes.success && setupRes.data.profileCompleted && setupRes.data.unlockedBubbleTypes.join() === 'echo' && setupRes.data.age >= 26,
+    setupRes.success && setupRes.data.profileCompleted && setupRes.data.unlockedBubbleTypes.includes('echo') && !setupRes.data.unlockedBubbleTypes.includes('thought') && setupRes.data.age >= 26,
     'setup saves the chosen profile, starter type and age from DOB'
   );
   expect((await call(newbie, 'PATCH', '/api/me', { location: 'Somewhere', latitude: 1 })).status === 400, 'a city edit needs both coordinates');
   const moved = await (await call(newbie, 'PATCH', '/api/me', { location: 'Lisbon, Portugal', latitude: 38.72, longitude: -9.14, nickname: `Moved ${newbie.id.slice(-5)}` })).json();
   expect(moved.success && moved.data.location === 'Lisbon, Portugal' && Math.abs(moved.data.latitude - 38.72) < 0.01, 'editing the city also updates its coordinates');
+
+  // --- Bubble types: levels, unlocks and their rules -----------------------------------------
+  await db.update(users).set({ breathExp: 160 }).where(eq(users.id, dave.id));
+  const daveMe = (await (await call(dave, 'GET', '/api/me')).json()).data;
+  expect(daveMe.breathLevel === 2, 'Breath Level follows the rescaled thresholds (160 XP is Level 2)');
+  expect(
+    ['resonance', 'haiku', 'spirit'].every((t) => daveMe.unlockedBubbleTypes.includes(t)) && !daveMe.unlockedBubbleTypes.includes('ember'),
+    'reaching Level 2 unlocks resonance and haiku, but not ember'
+  );
+  expect(['resonance', 'haiku'].every((t) => daveMe.newBubbleTypes.includes(t)), 'newly earned types are waiting to be announced');
+  await call(dave, 'POST', '/api/me/bubble-types/seen', { types: daveMe.newBubbleTypes });
+  expect((await (await call(dave, 'GET', '/api/me')).json()).data.newBubbleTypes.length === 0, 'announced types are not announced again');
+
+  const resonant = await makeBubble(alice, { bubbleType: 'resonance' }, ['Ceramics']);
+  const outOfTune = await call(dave, 'POST', '/api/bubbles/burst', { bubbleId: resonant });
+  expect(outOfTune.status === 403 && (await outOfTune.json()).reason === 'out_of_tune', 'a resonance bubble stays shut without a shared hobby');
+  await db.insert(userHobbies).values({ id: `uh_${dave.id}_ceramics`, userId: dave.id, hobby: 'Ceramics' });
+  const inTune = await (await call(dave, 'POST', '/api/bubbles/burst', { bubbleId: resonant })).json();
+  expect(inTune.success && inTune.data.sharedHobbies?.join() === 'Ceramics', 'with a shared hobby it opens and names what you share');
+
+  const echoBubble = await makeBubble(alice, { bubbleType: 'echo', promptQuestion: 'What sound calms you most?' });
+  await call(dave, 'POST', '/api/bubbles/burst', { bubbleId: echoBubble });
+  expect(
+    (await call(dave, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Rain.', replyToBubbleId: echoBubble, breathEffort: 'gentle' })).status === 400,
+    'an echo reply needs a real answer'
+  );
+  const echoReply = await (
+    await call(dave, 'POST', `/api/orbits/${alice.id}/messages`, {
+      body: 'Rain on a tin roof, the slow kind that lasts all night.',
+      replyToBubbleId: echoBubble,
+      breathEffort: 'gentle'
+    })
+  ).json();
+  expect(echoReply.success && echoReply.data.echoQuestion === 'What sound calms you most?', 'an answered echo carries its question with it');
+  expect(echoReply.reward.breathCostMl === 0, 'a gentle breath is free');
+
+  await db.update(users).set({ mixtureVialMl: 10 }).where(eq(users.id, dave.id));
+  expect(
+    (await call(dave, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Quick one.', breathEffort: 'deep' })).status === 400,
+    'a deep breath is refused when the vial is too low'
+  );
+  expect(
+    (await call(dave, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'An ember?', bubbleType: 'ember', breathEffort: 'gentle' })).status === 403,
+    'a locked bubl type cannot be sent'
+  );
+  const spirit1 = await call(dave, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'Evening light for you.', bubbleType: 'spirit', breathEffort: 'gentle' });
+  const spirit2 = await call(dave, 'POST', `/api/orbits/${alice.id}/messages`, { body: 'And another.', bubbleType: 'spirit', breathEffort: 'gentle' });
+  expect(spirit1.status === 200 && spirit2.status === 429, 'spirit bubls are limited to one a week');
+  await db.update(users).set({ lastBubblePublishedAt: null, mixtureVialMl: 100 }).where(eq(users.id, dave.id));
+  expect((await call(dave, 'POST', '/api/bubbles', { ...cleanBubble, bubbleType: 'spirit' })).status === 400, 'a spirit bubl cannot be released into the sky');
+
+  // Lantern: bubls with one pen pal on 7 different days
+  const [daveConn] = await db.select({ connectionId: messages.connectionId }).from(messages).where(eq(messages.senderId, dave.id)).limit(1);
+  const day = 24 * 60 * 60 * 1000;
+  await db.insert(messages).values(
+    Array.from({ length: 6 }, (_, i) => ({
+      id: `msg_test_lantern_${dave.id}_${i}`,
+      connectionId: daveConn.connectionId,
+      senderId: i % 2 ? alice.id : dave.id,
+      recipientId: i % 2 ? dave.id : alice.id,
+      body: 'a day of bubls',
+      sentAt: Date.now() - (i + 1) * day,
+      deliveryDurationMs: 600_000,
+      arrivalAt: Date.now() - (i + 1) * day + 600_000
+    }))
+  );
+  const daveLantern = (await (await call(dave, 'GET', '/api/me')).json()).data;
+  expect(daveLantern.unlockedBubbleTypes.includes('lantern'), 'bubls with one pen pal on 7 different days unlock the lantern');
+  const [lanternRow] = await db
+    .select()
+    .from(userUnlockedTypes)
+    .where(and(eq(userUnlockedTypes.userId, dave.id), eq(userUnlockedTypes.bubbleType, 'lantern')));
+  expect(lanternRow && lanternRow.announced === false, 'the lantern waits to be announced');
 
   // --- CORS --------------------------------------------------------------------------------
   const evil = await app.request('/api/me', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'GET' } });
