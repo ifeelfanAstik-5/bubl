@@ -57,6 +57,10 @@ export const PUBLISH_XP = 25;
 export const breathLevelFor = (exp: number) =>
   exp >= BUBL_TUNING.levelXp[3] ? 3 : exp >= BUBL_TUNING.levelXp[2] ? 2 : 1;
 
+/** XP the progress bar fills towards: the next level, or Level 3's threshold once there. */
+export const nextLevelXp = (level: number) =>
+  level <= 1 ? BUBL_TUNING.levelXp[2] : BUBL_TUNING.levelXp[3];
+
 /**
  * How each bubble type is earned (placeholders, see docs/TODO-bubl-types.md).
  * - starter: chosen at signup

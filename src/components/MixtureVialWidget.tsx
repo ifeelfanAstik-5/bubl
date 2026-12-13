@@ -3,6 +3,7 @@ import { Droplets, Wind, Sparkles, X, Heart } from 'lucide-react';
 import { apiClient } from '../services/apiClient';
 import { playVialSloshSound, playDewChimeSound } from '../services/soundEffects';
 import { BREATH_PAUSE_COOLDOWN_MS, BREATH_PAUSE_ML } from '../../shared/constants';
+import type { BubbleType } from '../../shared/types';
 
 const COOLDOWN_HOURS = Math.round(BREATH_PAUSE_COOLDOWN_MS / (60 * 60 * 1000));
 
@@ -17,6 +18,7 @@ interface MixtureVialWidgetProps {
   mixtureVialMl: number;
   nextBreathPauseAt?: number | null;
   onVialRefilled: (newMl: number) => void;
+  onNewBubbleTypes?: (types: BubbleType[]) => void;
   onBreathPauseCooldown: (nextBreathPauseAt: number) => void;
 }
 
@@ -24,6 +26,7 @@ export const MixtureVialWidget: React.FC<MixtureVialWidgetProps> = ({
   mixtureVialMl,
   nextBreathPauseAt,
   onVialRefilled,
+  onNewBubbleTypes,
   onBreathPauseCooldown
 }) => {
   const [isTooltipOpen, setIsTooltipOpen] = useState(false);
@@ -68,6 +71,7 @@ export const MixtureVialWidget: React.FC<MixtureVialWidgetProps> = ({
           if (res.success && res.mixtureVialMl !== undefined) {
             onVialRefilled(res.mixtureVialMl);
             playDewChimeSound();
+            if (res.newBubbleTypes?.length) onNewBubbleTypes?.(res.newBubbleTypes);
           } else {
             setBreathError(res.error || 'The breath pause could not be recorded. Please try again later.');
           }

@@ -37,7 +37,33 @@ For scale: a very active person can earn about 70 to 100 XP a day (3 bursts, up 
 - A first bubl must name the burst bubble it answers. An echo reply needs a real answer and carries the question with it.
 - Locked types cannot be sent. Spirit bubls are rare and never go into the public sky.
 
+## Built in step 2: sky moods
+
+- `<SkyMood>` (`src/components/SkyMood.tsx`): opening a bubl that carries a mood changes the person's own sky for a moment, with a soft sound. It plays once per bubl on each device.
+  - echo: one ripple across the sky
+  - lantern: a warm glow in the centre
+  - haiku: a pink tint and up to 10 petals
+  - spirit: evening dusk and 12 fireflies
+- Resonance plays a harmony chord: one note per shared passion, up to three.
+- "A new bubl found you" (`src/components/NewBublFound.tsx`) shows each earned type once and previews its mood.
+- A sound on/off toggle sits in the header (saved on this device). With system reduced motion, moods only change colour, and nothing drifts anywhere in the app.
+
+### Open for step 2
+
+- Mood colours and sounds are first drafts: tune them by eye and ear.
+- Should a mood replay when the same bubl is opened again on another day? (Now: once per device.)
+- Ember and thought have no sky mood. Ember's hold-to-blow and thought's film swirl live on the bubl itself (step 3).
+
 ## Still to build
 
-- **Step 2:** the `<SkyMood>` overlay with sounds, `prefers-reduced-motion`, a mute toggle, and the "a new bubl found you" moment.
-- **Step 3:** each bubl's own look, haiku and spirit first. This includes a way to send a spirit bubl from a pen-pal thread.
+### Step 3 (next): each bubl's own look
+
+One PR per bubl, haiku and spirit first. Effects live on the opened bubl (`src/components/BurstBubbleModal.tsx`), with a light idle glow on the sky card (`src/components/BubbleBoard.tsx`, unused `glowColor`/`auraClass` in `TYPE_CONFIG`).
+
+- [ ] **Haiku:** 3-line writing with a soft 5-7-5 hint (never blocking) in `CreateBubbleModal.tsx`; the server limits it to 3 lines.
+- [ ] **Spirit:** a way to send one from a pen-pal thread (`CorrespondenceDesk.tsx`) that shows how many are left this week.
+- [ ] **Thought:** the soap film's colours swirl slowly when it opens.
+- [ ] **Resonance:** the soap blend. Your bubl and theirs merge into one colour unique to the two of you, tiny inner bubbles show shared hobbies (`sharedHobbies` from the burst response), and the harmony chord plays. Replace the old client-side `alert` in `BubbleBoard.tsx` with the gentle "out of tune" state.
+- [ ] **Ember:** hold to blow. The bubl inflates with one slow breath (wand-blow sound), then opens; letting go early shrinks it a little.
+- [ ] **Lantern:** a soft light inside the bubl; opening dims the sky and lights the centre.
+- [ ] Every step respects reduced motion and mute; check on desktop and mobile.

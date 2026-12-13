@@ -1,8 +1,11 @@
 // Procedural Web Audio API Synthesizer for Mindful Tactile Sounds
+import { isMuted } from './calmPrefs';
+
 let audioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
+  if (isMuted()) return null;
   if (!audioCtx) {
     const AudioContextClass =
       window.AudioContext ||
@@ -184,3 +187,108 @@ export function playWaxSealSound(): void {
 
 // Backward compatibility alias
 export const playBreezeBlowingSound = playWandBlowSound;
+
+
+// ---------------------------------------------------------------------------
+// Sky mood sounds: soft, short and quiet. All of them stay silent when muted.
+// ---------------------------------------------------------------------------
+
+/** One soft voice: a sine (or triangle) that swells in and fades out. */
+function softTone(
+  ctx: AudioContext,
+  freq: number,
+  start: number,
+  duration: number,
+  peak = 0.05,
+  type: OscillatorType = 'sine'
+): void {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(peak, start + Math.min(0.4, duration / 3));
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + duration + 0.05);
+}
+
+/** Echo: one chime that answers itself twice, quieter each time. */
+export function playEchoRippleSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [0, 0.35, 0.7].forEach((delay, i) => softTone(ctx, 784, now + delay, 1.2, 0.05 / (i + 1)));
+  } catch (err) {}
+}
+
+/** Resonance: a chord that grows with the passions you share (1 note up to a triad). */
+export function playHarmonyChord(sharedCount: number): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [392, 494, 587].slice(0, Math.max(1, Math.min(3, sharedCount)));
+    notes.forEach((freq, i) => softTone(ctx, freq, now + i * 0.12, 2.4, 0.04));
+  } catch (err) {}
+}
+
+/** Lantern: a warm low hum that glows and settles. */
+export function playLanternGlowSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    softTone(ctx, 220, now, 3.5, 0.035, 'triangle');
+    softTone(ctx, 330, now + 0.2, 3.2, 0.02);
+  } catch (err) {}
+}
+
+/** Haiku: a few koto-like plucks on a pentatonic scale. */
+export function playSakuraPluckSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const scale = [587, 659, 784, 880, 1047];
+    [0, 2, 4, 3].forEach((step, i) => {
+      const start = now + i * 0.45;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(scale[step], start);
+      gain.gain.setValueAtTime(0.06, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 1.2);
+    });
+  } catch (err) {}
+}
+
+/** Spirit: a faint evening hum with a slow shimmer on top. */
+export function playSpiritHumSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    softTone(ctx, 174, now, 6, 0.03);
+    softTone(ctx, 261, now + 0.8, 5, 0.018);
+    softTone(ctx, 1046, now + 1.6, 3, 0.008);
+  } catch (err) {}
+}
+
+/** A new bubl type found you: two bright notes rising. */
+export function playNewBublFoundSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    softTone(ctx, 659, now, 0.9, 0.05);
+    softTone(ctx, 988, now + 0.18, 1.2, 0.04);
+  } catch (err) {}
+}

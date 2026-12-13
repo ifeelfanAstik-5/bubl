@@ -1,3 +1,4 @@
+import { nextLevelXp } from '../../shared/constants';
 import React, { useState } from 'react';
 import { Friend, UserProfile } from '../types';
 import { Avatar2D } from './Avatar2D';
@@ -75,8 +76,7 @@ export const FriendsSidebar: React.FC<FriendsSidebarProps> = ({
     }
   );
 
-  const nextLevelExp =
-    currentUser.breathLevel === 1 ? 20 : currentUser.breathLevel === 2 ? 50 : 100;
+  const nextLevelExp = nextLevelXp(currentUser.breathLevel);
 
   const sidebarContent = (
     <div className="flex flex-col w-full h-full min-h-0 overflow-hidden bg-gradient-to-b from-[#FAF8F5]/98 via-[#F7F3ED]/95 to-[#F2EBE3]/98 border-r border-white/80 shadow-[0_20px_50px_-20px_rgba(180,165,150,0.22)] backdrop-blur-xl relative">
