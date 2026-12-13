@@ -56,4 +56,14 @@ For scale: a very active person can earn about 70 to 100 XP a day (3 bursts, up 
 
 ## Still to build
 
-- **Step 3:** each bubl's own look (thought film swirl, resonance soap blend, ember hold-to-blow, lantern glow, haiku 3-line writing), and a way to send a spirit bubl from a pen-pal thread.
+### Step 3 (next): each bubl's own look
+
+One PR per bubl, haiku and spirit first. Effects live on the opened bubl (`src/components/BurstBubbleModal.tsx`), with a light idle glow on the sky card (`src/components/BubbleBoard.tsx`, unused `glowColor`/`auraClass` in `TYPE_CONFIG`).
+
+- [ ] **Haiku:** 3-line writing with a soft 5-7-5 hint (never blocking) in `CreateBubbleModal.tsx`; the server limits it to 3 lines.
+- [ ] **Spirit:** a way to send one from a pen-pal thread (`CorrespondenceDesk.tsx`) that shows how many are left this week.
+- [ ] **Thought:** the soap film's colours swirl slowly when it opens.
+- [ ] **Resonance:** the soap blend. Your bubl and theirs merge into one colour unique to the two of you, tiny inner bubbles show shared hobbies (`sharedHobbies` from the burst response), and the harmony chord plays. Replace the old client-side `alert` in `BubbleBoard.tsx` with the gentle "out of tune" state.
+- [ ] **Ember:** hold to blow. The bubl inflates with one slow breath (wand-blow sound), then opens; letting go early shrinks it a little.
+- [ ] **Lantern:** a soft light inside the bubl; opening dims the sky and lights the centre.
+- [ ] Every step respects reduced motion and mute; check on desktop and mobile.
