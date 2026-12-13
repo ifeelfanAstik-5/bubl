@@ -7,7 +7,8 @@ import {
   AvatarConfig,
   DeclineReason,
   ModerationWarningRecord,
-  WeatherCondition
+  WeatherCondition,
+  BubbleType
 } from './types';
 import { apiClient } from './services/apiClient';
 import { Avatar2D } from './components/Avatar2D';
@@ -23,6 +24,10 @@ import { ProfileSetup } from './components/onboarding/ProfileSetup';
 import { ModerationWarningModal } from './components/ModerationWarningModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { MixtureVialWidget } from './components/MixtureVialWidget';
+import { SkyMood, moodFor, type MoodRequest } from './components/SkyMood';
+import { NewBublFound } from './components/NewBublFound';
+import { useMuted } from './services/calmPrefs';
+import { playHarmonyChord } from './services/soundEffects';
 import {
   CircleDot,
   Plus,
@@ -34,8 +39,23 @@ import {
   ShieldAlert,
   AlertTriangle,
   Menu,
-  Layers
+  Layers,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
+
+/** Each bubl plays its sky mood once on this device. */
+const MOODS_PLAYED_KEY = 'bubl_moods_played';
+function claimMoodOnce(id: string): boolean {
+  try {
+    const played: string[] = JSON.parse(localStorage.getItem(MOODS_PLAYED_KEY) || '[]');
+    if (played.includes(id)) return false;
+    localStorage.setItem(MOODS_PLAYED_KEY, JSON.stringify([...played, id].slice(-300)));
+    return true;
+  } catch {
+    return true;
+  }
+}
 
 export default function App() {
   // Navigation & Layout State
@@ -63,6 +83,36 @@ export default function App() {
   const [isAvatarEditorOpen, setIsAvatarEditorOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [notificationToast, setNotificationToast] = useState<string | null>(null);
+  const [skyMood, setSkyMood] = useState<MoodRequest | null>(null);
+  const [muted, setMuted] = useMuted();
+
+  /** Plays a bubl type's sky mood (if it has one). Pass an id to play it only once per bubl. */
+  const playMood = (type: BubbleType | undefined, onceId?: string) => {
+    const mood = moodFor(type);
+    if (!mood || (onceId && !claimMoodOnce(onceId))) return;
+    setSkyMood({ type: mood, key: Date.now() });
+  };
+
+  /** Newly earned bubl types join the unlocked list and wait for their "found you" moment. */
+  const addNewBubbleTypes = (types: BubbleType[] | undefined) => {
+    if (!types?.length) return;
+    setCurrentUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            unlockedBubbleTypes: [...new Set([...prev.unlockedBubbleTypes, ...types])],
+            newBubbleTypes: [...new Set([...(prev.newBubbleTypes ?? []), ...types])]
+          }
+        : null
+    );
+  };
+
+  const handleNewBublSeen = (type: BubbleType) => {
+    setCurrentUser((prev) =>
+      prev ? { ...prev, newBubbleTypes: (prev.newBubbleTypes ?? []).filter((t) => t !== type) } : null
+    );
+    apiClient.markBubbleTypesSeen([type]);
+  };
 
   // Moderation Warning & Suspension Modal State
   const [activeWarningRecord, setActiveWarningRecord] = useState<ModerationWarningRecord | null>(null);
@@ -138,6 +188,16 @@ export default function App() {
     return () => clearInterval(timer);
   }, [selectedFriendId]);
 
+  // A delivered bubl that carries a mood plays it once, when its thread is open
+  const openThread = selectedFriendId ? directMessages[selectedFriendId] : undefined;
+  useEffect(() => {
+    if (!openThread || !selectedFriendId) return;
+    const arrived = openThread.filter((m) => m.senderId === selectedFriendId && m.isDelivered && moodFor(m.bubbleType));
+    const unplayed = arrived.filter((m) => claimMoodOnce(m.id));
+    const latest = unplayed[unplayed.length - 1];
+    if (latest) playMood(latest.bubbleType);
+  }, [openThread, selectedFriendId]);
+
   // Toast auto-clear
   useEffect(() => {
     if (notificationToast) {
@@ -189,7 +249,13 @@ export default function App() {
       setNotificationToast(res.error || 'This bubble could not be opened. Please try again.');
       return;
     }
-    const { dailyBurstsRemaining, breathExp, breathLevel } = res.data;
+    const { dailyBurstsRemaining, breathExp, breathLevel, sharedHobbies, newBubbleTypes } = res.data;
+    addNewBubbleTypes(newBubbleTypes);
+    if (bubble.bubbleType === 'resonance') {
+      if (claimMoodOnce(bubble.id)) playHarmonyChord(sharedHobbies?.length ?? 1);
+    } else {
+      playMood(bubble.bubbleType, bubble.id);
+    }
     setCurrentUser((prev) =>
       prev
         ? {
@@ -232,6 +298,7 @@ export default function App() {
     }
 
     const sent = res.data;
+    addNewBubbleTypes(res.newBubbleTypes);
     setDirectMessages((prev) => ({ ...prev, [friendId]: [...(prev[friendId] || []), sent] }));
     if (res.reward) {
       const { mixtureVialMl, breathExp, breathLevel } = res.reward;
@@ -297,6 +364,7 @@ export default function App() {
         }
 
         const serverId = res.bubbleId;
+        addNewBubbleTypes(res.newBubbleTypes);
         setCurrentUser((prev) =>
           prev
             ? {
@@ -497,6 +565,7 @@ export default function App() {
           );
         }
         refreshOrbits();
+        addNewBubbleTypes(res.newBubbleTypes);
         // Rewards come from the server: only genuine replies earn mixture and XP
         if (res.reward) {
           const { mixtureVialMl, breathExp, breathLevel } = res.reward;
@@ -631,6 +700,13 @@ export default function App() {
       <div className="fixed top-1/2 right-[18%] w-24 h-24 rounded-full bg-gradient-to-r from-purple-200/15 via-blue-200/15 to-transparent blur-lg pointer-events-none animate-float-sway" />
 
       {/* Toast Notification */}
+      <SkyMood mood={skyMood} onEnd={() => setSkyMood(null)} />
+      <NewBublFound
+        types={currentUser.newBubbleTypes ?? []}
+        onPreview={(type) => (type === 'resonance' ? playHarmonyChord(3) : playMood(type))}
+        onSeen={handleNewBublSeen}
+      />
+
       {notificationToast && (
         <div className="fixed top-20 right-6 z-50 bg-stone-900/95 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl text-xs font-medium shadow-xl flex items-center gap-2 max-w-sm animate-fade-in border border-stone-800">
           <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
@@ -726,6 +802,16 @@ export default function App() {
 
           {/* Zone 3: Soap Mixture Vial + Avatar + Primary Action */}
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMuted(!muted)}
+              title={muted ? 'Sounds are off' : 'Sounds are on'}
+              aria-label={muted ? 'Turn sounds on' : 'Turn sounds off'}
+              aria-pressed={muted}
+              className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-white/70 transition-colors"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
             {/* Soap Mixture Vial Widget */}
             <MixtureVialWidget
               mixtureVialMl={currentUser.mixtureVialMl ?? 100}
@@ -733,6 +819,7 @@ export default function App() {
               onVialRefilled={(newMl) =>
                 setCurrentUser((prev) => (prev ? { ...prev, mixtureVialMl: newMl } : null))
               }
+              onNewBubbleTypes={addNewBubbleTypes}
               onBreathPauseCooldown={(next) =>
                 setCurrentUser((prev) => (prev ? { ...prev, nextBreathPauseAt: next } : null))
               }

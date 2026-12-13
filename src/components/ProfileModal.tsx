@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { UserProfile, BubbleType } from '../types';
 import { ALL_HOBBIES, BUBBLE_TYPES, HOBBY_CATEGORIES, HOBBY_ICONS } from '../data/mockData';
 import { Avatar2D } from './Avatar2D';
+import { nextLevelXp } from '../../shared/constants';
 import { CitySearch } from './onboarding/CitySearch';
 import {
   X,
@@ -100,7 +101,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     }
   };
 
-  const nextLevelExp = user.breathLevel === 1 ? 20 : user.breathLevel === 2 ? 50 : 100;
+  const nextLevelExp = nextLevelXp(user.breathLevel);
   const expPercentage = Math.min(100, Math.round((user.breathExp / nextLevelExp) * 100));
 
   const handleSave = async () => {

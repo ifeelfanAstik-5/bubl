@@ -292,6 +292,7 @@ class ApiClient {
     breathExp?: number;
     breathLevel?: number;
     nextBreathPauseAt?: number;
+    newBubbleTypes?: BubbleType[];
     error?: string;
   }> {
     const { body } = await this.call('/users/breathe', { method: 'POST' });
@@ -311,11 +312,25 @@ class ApiClient {
 
   async burstBubble(bubbleId: string): Promise<{
     success: boolean;
-    data?: { alreadyBurst: boolean; dailyBurstsRemaining: number; breathExp: number; breathLevel: number };
+    data?: {
+      alreadyBurst: boolean;
+      dailyBurstsRemaining: number;
+      breathExp: number;
+      breathLevel: number;
+      sharedHobbies?: string[];
+      newBubbleTypes?: BubbleType[];
+    };
+    reason?: string;
     error?: string;
   }> {
     const { body } = await this.call('/bubbles/burst', { method: 'POST', body: JSON.stringify({ bubbleId }) });
     return body || { success: false, error: 'Could not reach the atmosphere. Please try again.' };
+  }
+
+  /** Tells the server the "a new bubl found you" moment was shown for these types. */
+  async markBubbleTypesSeen(types: BubbleType[]): Promise<void> {
+    if (types.length === 0) return;
+    await this.call('/me/bubble-types/seen', { method: 'POST', body: JSON.stringify({ types }) });
   }
 
   /** POSTs an action and returns the server's verdict, with its message on refusal. */
@@ -342,6 +357,7 @@ class ApiClient {
     mixtureVialMl?: number;
     breathExp?: number;
     breathLevel?: number;
+    newBubbleTypes?: BubbleType[];
     moderation?: { approved: boolean; warning?: ModerationWarningRecord };
     error?: string;
   }> {
