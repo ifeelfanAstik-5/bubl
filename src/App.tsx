@@ -223,7 +223,8 @@ export default function App() {
     const res = await apiClient.sendMessage(friendId, {
       title: `In response to "${bubble.title}"`.slice(0, 120),
       body: messageText,
-      breathEffort
+      breathEffort,
+      replyToBubbleId: bubble.id
     });
     if (!res.success || !res.data) {
       setNotificationToast(res.error || 'Your reply could not be sent. Please try again.');

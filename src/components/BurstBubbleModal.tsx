@@ -301,7 +301,11 @@ export const BurstBubbleModal: React.FC<BurstBubbleModalProps> = ({
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-xs">
-                  {BREATH_EFFORTS.map((e) => ({ id: e.id, label: e.label, desc: e.pace })).map((effort) => (
+                  {BREATH_EFFORTS.map((e) => ({
+                    id: e.id,
+                    label: e.label,
+                    desc: e.costMl > 0 ? `${e.pace} · ${e.costMl}ml` : `${e.pace} · free`
+                  })).map((effort) => (
                     <button
                       key={effort.id}
                       type="button"

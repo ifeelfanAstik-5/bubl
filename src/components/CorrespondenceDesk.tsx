@@ -481,7 +481,12 @@ export const CorrespondenceDesk: React.FC<CorrespondenceDeskProps> = ({
                     : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
                 }`}
               >
-                <span title={`${b.pace}. A reply to an arrived letter earns +${LETTER_REPLY_XP[b.id]} XP.`}>{b.label}</span>
+                <span
+                  title={`${b.pace}, ${b.costMl > 0 ? `costs ${b.costMl}ml of soap mixture` : 'free'}. A reply to an arrived bubl earns +${LETTER_REPLY_XP[b.id]} XP.`}
+                >
+                  {b.label}
+                  {b.costMl > 0 && <span className="opacity-60"> · {b.costMl}ml</span>}
+                </span>
               </button>
             ))}
           </div>

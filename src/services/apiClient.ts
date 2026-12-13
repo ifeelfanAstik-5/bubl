@@ -5,7 +5,8 @@ import {
   DirectMessage,
   AvatarConfig,
   WeatherCondition,
-  ModerationWarningRecord
+  ModerationWarningRecord,
+  BubbleType
 } from '../../shared/types';
 
 const RAW_API_URL = (import.meta as any).env?.VITE_API_URL || '';
@@ -388,12 +389,14 @@ class ApiClient {
       body: string;
       bubbleType?: string;
       breathEffort?: 'gentle' | 'balanced' | 'deep';
+      replyToBubbleId?: string;
       mediaAttachments?: any[];
     }
   ): Promise<{
     success: boolean;
     data?: DirectMessage;
-    reward?: { rewarded: boolean; mixtureVialMl: number; breathExp: number; breathLevel: number };
+    reward?: { rewarded: boolean; mixtureVialMl: number; breathExp: number; breathLevel: number; breathCostMl: number };
+    newBubbleTypes?: BubbleType[];
     error?: string;
   }> {
     const { body } = await this.call(`/orbits/${friendId}/messages`, {
