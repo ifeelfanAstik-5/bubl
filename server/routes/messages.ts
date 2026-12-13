@@ -3,11 +3,18 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import { db } from '../db';
-import { messages, connections, users, burstLogs } from '../db/schema';
+import { messages, connections, users, burstLogs, bubbles } from '../db/schema';
 import { eq, and, asc, desc, lte } from 'drizzle-orm';
 import { getUserIdFromRequest } from './auth';
 import { DirectMessage } from '../../shared/types';
-import { MAX_ORBITS, VIAL_MAX_ML, LETTER_REPLY_ML, LETTER_REPLY_XP, breathLevelFor } from '../../shared/constants';
+import {
+  MAX_ORBITS,
+  VIAL_MAX_ML,
+  LETTER_REPLY_ML,
+  LETTER_REPLY_XP,
+  BUBL_TUNING,
+  breathLevelFor
+} from '../../shared/constants';
 import {
   getAtmosphericWind,
   calculateGeodesicDistanceKm,
@@ -29,6 +36,7 @@ import {
   type DbExecutor
 } from '../services/userState';
 import { BubbleTypeSchema } from '../services/validation';
+import { hasUnlocked, spiritsSentThisWeek, syncProgress } from '../services/unlockService';
 
 export const messageRoutes = new Hono();
 
@@ -59,6 +67,8 @@ function toDirectMessage(
     isDelivered,
     breathEffort: m.breathEffort as DirectMessage['breathEffort'],
     bubbleType: m.bubbleType as DirectMessage['bubbleType'],
+    replyToBubbleId: m.replyToBubbleId || undefined,
+    echoQuestion: m.echoQuestion || undefined,
     mediaAttachments: sealed ? undefined : m.mediaAttachments || undefined
   };
 }
@@ -135,6 +145,7 @@ const SendMessageSchema = z.object({
   body: z.string().trim().min(1).max(5000),
   bubbleType: BubbleTypeSchema.default('thought'),
   breathEffort: z.enum(['gentle', 'balanced', 'deep']).default('balanced'),
+  replyToBubbleId: z.string().min(1).max(200).optional(),
   mediaAttachments: z.array(MediaAttachmentSchema).max(4).optional()
 });
 
@@ -182,14 +193,35 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
         403
       );
     }
+    // A reply to a bubble must answer a bubble this person really burst from that author.
+    let echoQuestion: string | null = null;
+    if (data.replyToBubbleId) {
+      const [answered] = await db
+        .select({ bubbleType: bubbles.bubbleType, promptQuestion: bubbles.promptQuestion })
+        .from(bubbles)
+        .innerJoin(burstLogs, and(eq(burstLogs.bubbleId, bubbles.id), eq(burstLogs.userId, userId)))
+        .where(and(eq(bubbles.id, data.replyToBubbleId), eq(bubbles.authorId, friendId)))
+        .limit(1);
+      if (!answered) {
+        return c.json({ success: false, error: 'You can only reply to a bubble you have burst.' }, 403);
+      }
+      if (answered.bubbleType === 'echo' && answered.promptQuestion) {
+        if (data.body.length < BUBL_TUNING.echoMinAnswerChars) {
+          return c.json(
+            {
+              success: false,
+              error: `An echo asks for a real answer: please write at least ${BUBL_TUNING.echoMinAnswerChars} characters.`
+            },
+            400
+          );
+        }
+        echoQuestion = answered.promptQuestion;
+      }
+    }
+
     if (!conn) {
       // Pen pals are formed only by replying to a bubble you burst from that author.
-      const [proof] = await db
-        .select({ id: burstLogs.id })
-        .from(burstLogs)
-        .where(and(eq(burstLogs.userId, userId), eq(burstLogs.authorId, friendId)))
-        .limit(1);
-      if (!proof) {
+      if (!data.replyToBubbleId) {
         return c.json(
           {
             success: false,
@@ -209,6 +241,24 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
       }
     }
 
+    // Plain bubls are always allowed; other kinds must be earned, and spirit bubls are rare.
+    const now = Date.now();
+    if (data.bubbleType !== 'thought') {
+      await syncProgress(sender);
+      if (!(await hasUnlocked(userId, data.bubbleType))) {
+        return c.json({ success: false, error: 'This kind of bubl is not unlocked yet.' }, 403);
+      }
+      if (data.bubbleType === 'spirit' && (await spiritsSentThisWeek(userId, now)) >= BUBL_TUNING.spiritPerWeek) {
+        return c.json(
+          {
+            success: false,
+            error: `Spirit bubls are rare: ${BUBL_TUNING.spiritPerWeek} a week. Another will gather soon.`
+          },
+          429
+        );
+      }
+    }
+
     if (data.mediaAttachments?.length && !(conn && isMediaUnlocked(conn))) {
       return c.json(
         {
@@ -219,7 +269,6 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
       );
     }
 
-    const now = Date.now();
     let distanceKm = 1200;
     let windSpeedKmH = 9;
     if (sender.latitude && sender.longitude && recipient.latitude && recipient.longitude) {
@@ -239,8 +288,11 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
     const arrivalAt = now + deliveryDurationMs;
 
     // Writes happen together, with the sender's row locked so two quick sends cannot both earn the reward.
-    const { inserted, rewarded, mixtureVialMl, breathExp, breathLevel } = await db.transaction(async (tx) => {
+    // A deeper breath carries the bubl faster and spends soap fluid; a gentle breath is free.
+    const breathCostMl = BUBL_TUNING.breathCostMl[data.breathEffort];
+    const result = await db.transaction(async (tx) => {
       const me = (await loadUser(userId, tx, { lock: true })) ?? sender;
+      if (me.mixtureVialMl < breathCostMl) return { vialTooLow: true as const };
       const rewarded = conn ? await isReplyLetter(conn, userId, friendId, now, tx) : false;
 
       if (!conn) {
@@ -279,6 +331,8 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
           body: data.body,
           bubbleType: data.bubbleType,
           breathEffort: data.breathEffort,
+          replyToBubbleId: data.replyToBubbleId,
+          echoQuestion,
           sentAt: now,
           deliveryDurationMs,
           arrivalAt,
@@ -286,14 +340,16 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
         })
         .returning();
 
-      // Rewards only for genuine replies to a delivered letter
-      let mixtureVialMl = me.mixtureVialMl;
+      // The breath is spent; rewards come only for genuine replies to a delivered letter
+      let mixtureVialMl = me.mixtureVialMl - breathCostMl;
       let breathExp = me.breathExp;
       let breathLevel = me.breathLevel;
       if (rewarded) {
         mixtureVialMl = Math.min(VIAL_MAX_ML, mixtureVialMl + LETTER_REPLY_ML);
         breathExp += LETTER_REPLY_XP[data.breathEffort];
         breathLevel = breathLevelFor(breathExp);
+      }
+      if (rewarded || breathCostMl > 0) {
         await tx
           .update(users)
           .set({
@@ -305,14 +361,27 @@ messageRoutes.post('/:friendId/messages', zValidator('json', SendMessageSchema),
           .where(eq(users.id, userId));
       }
 
-      return { inserted, rewarded, mixtureVialMl, breathExp, breathLevel };
+      const newBubbleTypes = await syncProgress({ ...me, breathExp, breathLevel }, tx);
+      return { inserted, rewarded, mixtureVialMl, breathExp, breathLevel, newBubbleTypes };
     });
+
+    if ('vialTooLow' in result) {
+      return c.json(
+        {
+          success: false,
+          error: `A ${data.breathEffort} breath needs ${breathCostMl}ml of soap mixture. Try a gentler breath, or rest and refill your vial.`
+        },
+        400
+      );
+    }
+    const { inserted, rewarded, mixtureVialMl, breathExp, breathLevel, newBubbleTypes } = result;
 
     return c.json({
       success: true,
       message: `Bubble dispatched! Traveling on atmospheric currents (~${Math.round(deliveryDurationMs / 60000)}m).`,
       data: toDirectMessage(inserted, friendId, now, userId),
-      reward: { rewarded, mixtureVialMl, breathExp, breathLevel }
+      reward: { rewarded, mixtureVialMl, breathExp, breathLevel, breathCostMl },
+      newBubbleTypes
     });
   } catch (error) {
     console.error(error);

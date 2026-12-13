@@ -16,7 +16,8 @@ export type BubbleType =
   | 'resonance'    // Only bursts for people with shared hobbies
   | 'lantern'      // Night owl / midnight thoughts
   | 'ember'        // Slow patience bubble (unhurried reveal)
-  | 'haiku';       // Rhythmic short verse / poetry
+  | 'haiku'        // Rhythmic short verse / poetry
+  | 'spirit';      // Very rare bubl sent to one pen pal; changes their sky for a moment
 
 export interface BubbleTypeDefinition {
   id: BubbleType;
@@ -27,6 +28,8 @@ export interface BubbleTypeDefinition {
   color: string;
   isStarterChoice: boolean;
   unlockRequirement: string;
+  /** Sent only to a pen pal, never released into the public sky. */
+  messageOnly?: boolean;
 }
 
 export interface UserProfile {
@@ -58,6 +61,7 @@ export interface UserProfile {
   profileCompleted?: boolean; // False until the person finishes profile setup after signing up
   // Bubble Type unlocks
   unlockedBubbleTypes: BubbleType[];
+  newBubbleTypes: BubbleType[]; // Earned but not yet shown to the person
   // Moderation & Suspension system
   moderationWarningsCount: number; // 0 to 3 warnings
   suspendedUntil: number | null; // Timestamp when 7-day suspension ends, or null
@@ -96,6 +100,8 @@ export interface DirectMessage {
   isDelivered: boolean;
   breathEffort?: 'gentle' | 'balanced' | 'deep';
   bubbleType?: BubbleType;
+  replyToBubbleId?: string; // The bubble this bubl answers (first reply that forms a pen pal)
+  echoQuestion?: string; // The echo question this bubl answers, shown with it
   mediaAttachments?: MediaAttachment[]; // Strictly in 1-on-1 upon mutual handshake
 }
 

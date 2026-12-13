@@ -9,6 +9,7 @@ import { db } from '../db';
 import { users, userHobbies, userUnlockedTypes, authOtps, burstLogs, moderationWarnings, NEUTRAL_AVATAR } from '../db/schema';
 import { hashPassword, verifyPassword } from '../services/authService';
 import { sendOtpEmail } from '../services/emailService';
+import { syncProgress } from '../services/unlockService';
 import { issueSession, resolveSession, revokeSession, getRequestToken, clearSessionCookie } from '../services/sessionService';
 import { UserProfile, BubbleType } from '../../shared/types';
 import { BREATH_PAUSE_COOLDOWN_MS } from '../../shared/constants';
@@ -37,6 +38,7 @@ export async function getUserIdFromRequest(c: Context): Promise<string | null> {
 }
 
 export async function buildUserProfile(u: typeof users.$inferSelect): Promise<UserProfile> {
+  await syncProgress(u);
   const [hobbiesRecords, typesRecords, burstsToday, warningRecords] = await Promise.all([
     db.select().from(userHobbies).where(eq(userHobbies.userId, u.id)),
     db.select().from(userUnlockedTypes).where(eq(userUnlockedTypes.userId, u.id)),
@@ -68,6 +70,7 @@ export async function buildUserProfile(u: typeof users.$inferSelect): Promise<Us
     avatar: u.avatar,
     hobbies: hobbiesRecords.map((h) => h.hobby),
     unlockedBubbleTypes: unlocked.length > 0 ? unlocked : ['thought', 'echo'],
+    newBubbleTypes: typesRecords.filter((t) => !t.announced).map((t) => t.bubbleType) as BubbleType[],
     lastBubblePublishedAt: u.lastBubblePublishedAt,
     dailyBurstsRemaining: u.dailyBurstsRemaining,
     dailyBurstsResetDate: u.dailyBurstsResetDate,
